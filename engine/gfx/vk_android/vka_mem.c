@@ -536,7 +536,7 @@ static void fd_alias_gpu_probe(void) {
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
-    VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
+    VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5, t_alloc, t_prot, t_copy, t_map, t_pf, t_back;
     vka_fd_memory exported = {.fd = -1};
     if (g_nsg == g_sgcap) {   // the table's room first: the insert below comes after the range is replaced. Segments are added only under g_pl, which the caller holds, so the room stays
         pthread_rwlock_wrlock(&g_rw); int room = sg_room(); pthread_rwlock_unlock(&g_rw);
@@ -563,16 +563,16 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         }
         vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0);
     }
-    p1 = mono_ns(); g_ph[0] += p1 - p0;
+    p1 = mono_ns(); t_alloc = p1 - p0; g_ph[0] += t_alloc;
     nvn_dirty_hold((const void *)lo, n);   // (see the note above prot_known; released after swap_end)
     prun pr[MAXRUN]; int npr = prot_runs(lo, hi, pr, MAXRUN), exact = prot_known(pr, &npr, lo, hi);
-    p2 = mono_ns(); g_ph[1] += p2 - p1; p1 = p2;
+    p2 = mono_ns(); t_prot = p2 - p1; g_ph[1] += t_prot; p1 = p2;
     void *p = NULL; int ok = 0, replaced = 0;
     swap_begin(lo, hi);
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
     if ((s.fd_alias ? (p = exported.mapped, 0) : vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) == 0 && p) {
         copy_readable(p, lo, pr, npr);
-        p3 = mono_ns(); g_ph[2] += p3 - p2; p2 = p3;
+        p3 = mono_ns(); t_copy = p3 - p2; g_ph[2] += t_copy; p2 = p3;
         replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
         if (s.fd_alias) {
             void *q = (void *)syscall(__NR_mmap, lo, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, exported.fd, 0);
@@ -594,9 +594,9 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     }
     if (exported.fd >= 0) close(exported.fd);
     static int pf = -1; if (pf < 0) { const char *e = getenv("DM_VK_PREFAULT"); pf = !(e && !strcmp(e, "0")); if (!pf) VLOG("DM_VK_PREFAULT=0: placed maps are not faulted in (a diagnostic: DM_VK_NANSCAN's placed memory test shows whether the driver needs it)"); }
-    p3 = mono_ns();
+    p3 = mono_ns(); t_map = p3 - p2;
     if (ok && pf) prefault(lo, hi);   // before any mprotect splits the mapping (see prefault)
-    p4 = mono_ns();
+    p4 = mono_ns(); t_pf = p4 - p3;
     if (!ok) { for (int i = 0; i < npr; i++) if (pr[i].prot >= 0) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot); }
     else prot_apply(pr, npr);   // the placed map is read-write: the protections the range had
     swap_end_ok(ok && exact);   // (marked if it failed, a call failed, the runs were not all known or a snapshot was read meanwhile)
@@ -604,8 +604,9 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     nvn_dirty_unhold();
     if (ok && pf) prefault_line();
     if (replaced) fb_placed(lo, hi);   // (a file-backed piece under it: its pages were replaced with its bytes; its file range is punched)
-    p5 = mono_ns();
-    g_ph[3] += p3 - p2; g_ph[4] += p4 - p3; g_ph[5] += p5 - p4;
+    p5 = mono_ns(); t_back = p5 - p4;
+    g_ph[3] += t_map; g_ph[4] += t_pf; g_ph[5] += t_back;
+    if (p5 - p0 >= 5000000ull) VLOG("slow pool placement: %#lx+%#llx (%.1f ms): allocation %.1f, protections read %.1f, copy %.1f, placed map %.1f, prefault %.1f, protections back %.1f ms", (unsigned long)lo, (unsigned long long)n, (p5 - p0) / 1e6, t_alloc / 1e6, t_prot / 1e6, t_copy / 1e6, t_map / 1e6, t_pf / 1e6, t_back / 1e6);
     if (!(++g_ph_n & 15)) {
         char dg[512]; vkpg_line(&g_pg, dg, sizeof dg);   // (g_pl held: the ask table is stable)
         VLOG("placed memory: %llu placements (diagnostic every 16): allocation %.0f ms, protections read %.0f ms (%.0f lines of /proc/self/maps a read), copy %.0f ms, maps %.0f ms, prefault %.0f ms, protections back %.0f ms; %d memory maps of %d at the last count%s",
