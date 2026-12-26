@@ -1614,7 +1614,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
             if (parts_placed(&g_pool[i], a, e)) { if (!cp.id && g_pool[i].lazy == 1) cp = g_pool[i]; continue; }
             if (g_pool[i].lazy == 2) busy = 1; else { k = i; break; }
         }
-        if (k < 0 && busy) { pthread_cond_wait(&g_lzcv, &g_pmu); pthread_mutex_unlock(&g_pmu); continue; }
+        if (k < 0 && busy) { uint64_t tw = mono_ns(); pthread_cond_wait(&g_lzcv, &g_pmu); uint64_t waited = mono_ns() - tw; if (waited >= 5000000ull) VLOG("pool placement dependency wait: %.1f ms for %#lx+%#lx (%s)", waited / 1e6, (unsigned long)a, (unsigned long)(e - a), why ? why : "unknown"); pthread_mutex_unlock(&g_pmu); continue; }
         if (k < 0) { *ng = (negent){gen, a, e, join}; pthread_mutex_unlock(&g_pmu); if (cp.id && join) join_placed(&cp, a, e, why); return; }   // join   // (gen read before the scan: a pool added since bumped it)
         if (ndone == NDONE) { pthread_mutex_unlock(&g_pmu); static _Atomic int nr; if (!atomic_fetch_add(&nr, 1)) VRED("the GPU is given %#lx+%#lx across more than %d memory pools placed by parts: the rest is not placed", (unsigned long)a, (unsigned long)(e - a), NDONE); return; }
         pool_ent pe = g_pool[k]; g_pool[k].lazy = 2;
@@ -1623,7 +1623,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         int whole = !(pe.part && vkp_part(pe.mem, pe.size, a, e, part_gran(), &plo, &phi));
         seglist l = pe.segs; int lg = 0, span = 0, joinq = 0; uint64_t tot = 0, t0 = mono_ns(), mine = 0;   // (l: the parts it holds already)
         uintptr_t sa = a > pe.mem ? a : pe.mem, se = e < pe.mem + pe.size ? e : pe.mem + pe.size;   // the ask in the pool
-        pthread_mutex_lock(&g_pl);
+        uint64_t tw_pl = mono_ns(); pthread_mutex_lock(&g_pl); uint64_t wait_pl = mono_ns() - tw_pl;
         int placed = place_pool(plo, phi - plo, &l, &lg, &tot, &mine);
         vkpg_ask(&g_pg, why, mine);   // (g_pl held)
         if (placed && !whole && join) span = !vka_addr(sa, se - sa, NULL, NULL, NULL);   // join (no ask to join, nothing to report)
@@ -1649,7 +1649,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         if (!placed) { static _Atomic int nred; if (atomic_fetch_add(&nred, 1) < 8) VRED("memory pool %#lx+%#llx is not in placed memory: the GPU does not see it", (unsigned long)pe.mem, (unsigned long long)pe.size); }
         else if (whole && pe.pbytes) VLOG("memory pool %#lx+%#llx placed whole after %u parts (%.0f MiB) when the GPU was given %#lx+%#lx (%s; %.1f ms): ranges across the parts' ends lie in two segments",
                                          (unsigned long)pe.mem, (unsigned long long)pe.size, nparts, pe.pbytes / 1048576.0, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6);
-        else if (whole && first) VLOG("memory pool %#lx+%#llx placed when the GPU was given %#lx+%#lx (%s; %.1f ms)", (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6);
+        else if (whole && first) VLOG("memory pool %#lx+%#llx placed when the GPU was given %#lx+%#lx (%s; %.1f ms, placement-lock wait %.1f ms)", (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6, wait_pl / 1e6);
         else if (!whole && mine && (nparts <= 8 || !(nparts & 63)))
             VLOG("memory pool %#lx+%#llx: part %u, %#llx+%#llx (%.0f MiB), placed when the GPU was given %#lx+%#lx (%s; %.1f ms; %.0f MiB of the pool placed)", (unsigned long)pe.mem, (unsigned long long)pe.size, nparts,
                  (unsigned long long)plo, (unsigned long long)(phi - plo), mine / 1048576.0, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6, (pe.pbytes + mine) / 1048576.0);
