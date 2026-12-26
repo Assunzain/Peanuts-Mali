@@ -606,9 +606,9 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     if (replaced) fb_placed(lo, hi);   // (a file-backed piece under it: its pages were replaced with its bytes; its file range is punched)
     p5 = mono_ns();
     g_ph[3] += p3 - p2; g_ph[4] += p4 - p3; g_ph[5] += p5 - p4;
-    if (!(++g_ph_n & 255)) {
+    if (!(++g_ph_n & 15)) {
         char dg[512]; vkpg_line(&g_pg, dg, sizeof dg);   // (g_pl held: the ask table is stable)
-        VLOG("placed memory: %llu placements: allocation %.0f ms, protections read %.0f ms (%.0f lines of /proc/self/maps a read), copy %.0f ms, maps %.0f ms, prefault %.0f ms, protections back %.0f ms; %d memory maps of %d at the last count%s",
+        VLOG("placed memory: %llu placements (diagnostic every 16): allocation %.0f ms, protections read %.0f ms (%.0f lines of /proc/self/maps a read), copy %.0f ms, maps %.0f ms, prefault %.0f ms, protections back %.0f ms; %d memory maps of %d at the last count%s",
              (unsigned long long)g_ph_n, g_ph[0] / 1e6, g_ph[1] / 1e6, (double)g_maps_lines / g_ph_n, g_ph[2] / 1e6, g_ph[3] / 1e6, g_ph[4] / 1e6, g_ph[5] / 1e6, atomic_load(&g_maps_n), atomic_load(&g_maps_max), dg);
     }
     if (!ok) { VRED("pool memory %#lx+%#llx: placed map %d at %p", (unsigned long)lo, (unsigned long long)n, r, p); if (s.fd_alias) vk.vkUnmapMemory(V.dev, s.mem); vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); return 0; }
@@ -1711,8 +1711,8 @@ static void *gb_worker(void *arg) {
         atomic_fetch_add_explicit(&g_gb_queue_wait_ns, queue_wait, memory_order_relaxed);
         atomic_fetch_add_explicit(&g_gb_work_ns, work_ns, memory_order_relaxed);
         uint64_t jobs = atomic_fetch_add_explicit(&g_gb_jobs, 1, memory_order_relaxed) + 1;
-        if (!(jobs & 63)) {
-            VLOG("pool give-back worker: %llu jobs, queue depth %llu (peak %llu), avg queue wait %.2f ms, avg give-back %.2f ms",
+        if (jobs <= 8 || !(jobs & 15)) {
+            VLOG("pool give-back worker: %llu jobs (early sample / every 16), queue depth %llu (peak %llu), avg queue wait %.2f ms, avg give-back %.2f ms",
                  (unsigned long long)jobs,
                  (unsigned long long)atomic_load_explicit(&g_gb_queued, memory_order_relaxed),
                  (unsigned long long)atomic_load_explicit(&g_gb_queue_peak, memory_order_relaxed),
