@@ -432,9 +432,13 @@ int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
     if (out && V.mali_staging && n <= UINT64_MAX - addr) {
         int need_flush = 0; uint64_t wait_fence = 0;
-        if (vka_tex_gw_pending_fence(addr, n, 0, &need_flush, &wait_fence)) {
-            if (need_flush || wait_fence > vka_fence_queued()) return 0;
-            if (wait_fence && (!vka_wait_done(wait_fence, vka_hang_ns()) || vka_hung())) return 0;
+        int gw_pending = vka_tex_gw_pending_fence(addr, n, 0, &need_flush, &wait_fence);
+        if (gw_pending && (need_flush || wait_fence > vka_fence_queued() ||
+                           (wait_fence && (!vka_wait_done(wait_fence, vka_hang_ns()) || vka_hung())))) {
+            /* Known COPY/FILL/UPDATE records can still be overlaid before their GPU fence;
+             * opaque writes remain unreadable until submitted and completed. */
+            if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);
+            return vka_tex_gw_overlay(addr, n, out);
         }
         if (!vka_mali_auth_wait_reconcile(addr, n)) return 0;
     }
