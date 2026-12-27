@@ -2063,7 +2063,7 @@ static void enc_desc_update_run(const void *arg) {
     if (h->n > VKA_DESC_MAX) { VRED_ONCE("descriptor encoder update: write count %u exceeds limit", h->n); return; }
     memcpy(w, src, (size_t)h->n * sizeof *w);
     for (uint32_t i = 0; i < h->n; i++) if (off[i]) {
-        const void *p = data + off[i];
+        const void *p = data + off[i] - 1;
         if (enc_desc_enc_desc_is_img(w[i].descriptorType)) w[i].pImageInfo = p;
         else if (enc_desc_enc_desc_is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
         else w[i].pBufferInfo = p;
@@ -2097,7 +2097,7 @@ static int sets_update_encoder(uint32_t n, const VkWriteDescriptorSet *w) {
                        is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
         const void *p = is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
                         is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
-        if (bytes) { off[i] = at - head; memcpy(buf + at, p, bytes); at += (bytes + 7) & ~(size_t)7; }
+        if (bytes) { off[i] = at - head + 1; memcpy(buf + at, p, bytes); at += (bytes + 7) & ~(size_t)7; }
         ww[i].pImageInfo = NULL; ww[i].pBufferInfo = NULL; ww[i].pTexelBufferView = NULL;
     }
     int queued = vka_enc_call(enc_desc_update_run, buf, total);
