@@ -814,14 +814,27 @@ static void seg_free_defer_cb(void *arg) {
     if (d->mem) vk.vkFreeMemory(V.dev, d->mem, NULL);
     free(d);
 }
+typedef struct { seg_t s; uint64_t fence; } mali_seg_defer_t;
+static void mali_seg_free_defer_cb(void *arg) {
+    mali_seg_defer_t *d = arg;
+    seg_free(&d->s, 1, d->fence);
+    free(d);
+}
 static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
     if (s.mali_mapped) {
         uint64_t fence = vka_fence_last();
-        int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
         vka_mali_sync_invalidate_range((uint64_t)s.lo, (uint64_t)n);
         vka_mali_auth_clear_range((uint64_t)s.lo, (uint64_t)n);
-        seg_free(&s, waited, fence);
+        mali_seg_defer_t *d = malloc(sizeof *d);
+        if (d) {
+            d->s = s; d->fence = fence + 1;
+            atomic_fetch_add(&vka_seg_gen, 1);
+            vka_after(fence + 1, mali_seg_free_defer_cb, d);
+        } else {
+            /* Allocation failure must not free memory that an unsubmitted command buffer may still reference. */
+            seg_free(&s, 0, fence);
+        }
         return;
     }
     uint64_t fence = vka_fence_last();
