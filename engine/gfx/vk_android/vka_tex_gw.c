@@ -420,7 +420,10 @@ int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
             if (w->lo < end && w->hi > addr && (!w->fence || w->fence > done)) { pending = 1; break; }
         }
         pthread_mutex_unlock(&g_tmu);
-        if (!pending) vka_mali_auth_reconcile(addr, n);
+        if (!pending) {
+            if (vka_mali_auth_pending(addr, n)) return 0;
+            vka_mali_auth_reconcile(addr, n);
+        }
     }
     if (out) {
         if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);   // resolve virtual pool bytes
