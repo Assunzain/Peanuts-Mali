@@ -2078,10 +2078,10 @@ static int sets_update_encoder(uint32_t n, const VkWriteDescriptorSet *w) {
     size_t total = head;
     for (uint32_t i = 0; i < n; i++) {
         if (w[i].pNext) return 0; // chained descriptor payloads retain the synchronous path
-        size_t bytes = (size_t)w[i].descriptorCount * (is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
-                       is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
-        const void *p = is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
-                        is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
+        size_t bytes = (size_t)w[i].descriptorCount * (enc_desc_is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
+                       enc_desc_is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
+        const void *p = enc_desc_is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
+                        enc_desc_is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
         if (bytes && !p) return 0;
         total += (bytes + 7) & ~(size_t)7;
     }
@@ -2093,10 +2093,10 @@ static int sets_update_encoder(uint32_t n, const VkWriteDescriptorSet *w) {
     memcpy(ww, w, (size_t)n * sizeof *w);
     size_t at = head;
     for (uint32_t i = 0; i < n; i++) {
-        size_t bytes = (size_t)w[i].descriptorCount * (is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
-                       is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
-        const void *p = is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
-                        is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
+        size_t bytes = (size_t)w[i].descriptorCount * (enc_desc_is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
+                       enc_desc_is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
+        const void *p = enc_desc_is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
+                        enc_desc_is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
         if (bytes) { off[i] = at - head + 1; memcpy(buf + at, p, bytes); at += (bytes + 7) & ~(size_t)7; }
         ww[i].pImageInfo = NULL; ww[i].pBufferInfo = NULL; ww[i].pTexelBufferView = NULL;
     }
