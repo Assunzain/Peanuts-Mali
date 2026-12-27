@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // BCn texture CPU decoding bridge for Mali staging
 #include "vka_bc_dec.h"
+#include <stddef.h>
 #include "bc_decoder.h"
 #include <vector>
 #include <cstddef>
