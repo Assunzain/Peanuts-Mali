@@ -527,7 +527,8 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
                 for (uint32_t zi = 0; zi < z; zi++) {
                     const uint8_t *block_src = s.ptr + (size_t)zi * guest_pitch * gby;
                     uint8_t *rgba = decoded.ptr + (size_t)zi * (size_t)out_slice;
-                    if (vka_bc_decode(d->format, block_src, rgba, w, h)) {
+                    if (vka_bc_decode_alias(d->format, block_src, rgba, w, h,
+                        d->format == 0x4A || d->format == 0x4C)) {
                         VRED_ONCE("BCn decode failed: texture serial %llu format %#x", (unsigned long long)t->serial, d->format);
                         free(part); return;
                     }
