@@ -2064,8 +2064,8 @@ static void enc_desc_update_run(const void *arg) {
     memcpy(w, src, (size_t)h->n * sizeof *w);
     for (uint32_t i = 0; i < h->n; i++) if (off[i]) {
         const void *p = data + off[i] - 1;
-        if (enc_desc_enc_desc_is_img(w[i].descriptorType)) w[i].pImageInfo = p;
-        else if (enc_desc_enc_desc_is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
+        if (enc_desc_is_img(w[i].descriptorType)) w[i].pImageInfo = p;
+        else if (enc_desc_is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
         else w[i].pBufferInfo = p;
     }
     vk.vkUpdateDescriptorSets(V.dev, h->n, w, 0, NULL);
