@@ -647,7 +647,9 @@ static int upload_bc_fallback(vka_img *im, const tex_t *t, VkCommandBuffer cb, u
                 if (z && dst_slice > SIZE_MAX / z) { VRED_ONCE("BC fallback texture serial %llu decoded size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
                 size_t dst_size = dst_slice * z;
                 vka_span compressed_span, decoded_span;
-                if (!vka_scratch(src_size, 16, &compressed_span) || !vka_scratch(dst_size, 16, &decoded_span)) {
+                VkDeviceSize staging_align = V.props.limits.minStorageBufferOffsetAlignment;
+                if (staging_align < 16) staging_align = 16;
+                if (!vka_scratch(src_size, staging_align, &compressed_span) || !vka_scratch(dst_size, staging_align, &decoded_span)) {
                     VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
                     *nbytes = bytes; return 1;
                 }
