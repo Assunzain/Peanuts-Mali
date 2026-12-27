@@ -290,6 +290,7 @@ int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out);   // CPU read through placed guest RAM or NVN virtual-pool mappings
 /* Mali shadow/staging memory; no-ops while V.mali_staging is disabled. */
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);
+void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size);
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size);
