@@ -1456,7 +1456,7 @@ static void mali_ro_cache_invalidate(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) { mali_ro_cache_invalidate(addr, size); }
 static void mali_auth_mark_one(uint64_t lo, uint64_t hi) {
     if (hi <= lo) return;
-    uint64_t fence = vka_fence_last() + 1;
+    uint64_t fence = UINT64_MAX;
     pthread_mutex_lock(&g_mali_auth_mu);
     size_t first = 0; while (first < g_mali_auth_n && g_mali_auth[first].hi < lo) first++;
     size_t last = first;
@@ -1520,21 +1520,27 @@ int vka_mali_auth_pending(uint64_t addr, uint64_t size) {
     int pending = 0;
     for (int j = 0; j < ns && !pending; j++)
         for (size_t i = 0; i < g_mali_auth_n; i++)
-            if (g_mali_auth[i].fence > done && g_mali_auth[i].lo < spans[j].hi && g_mali_auth[i].hi > spans[j].lo) { pending = 1; break; }
+            if ((g_mali_auth[i].fence == UINT64_MAX || g_mali_auth[i].fence > done) && g_mali_auth[i].lo < spans[j].hi && g_mali_auth[i].hi > spans[j].lo) { pending = 1; break; }
     pthread_mutex_unlock(&g_mali_auth_mu);
     return pending;
+}
+void vka_mali_auth_commit(uint64_t fence) {
+    pthread_mutex_lock(&g_mali_auth_mu);
+    for (size_t i = 0; i < g_mali_auth_n; i++)
+        if (g_mali_auth[i].fence == UINT64_MAX) g_mali_auth[i].fence = fence;
+    pthread_mutex_unlock(&g_mali_auth_mu);
 }
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
     mali_auth_range spans[16]; int ns = mali_auth_resolve_spans(addr, size, spans);
     for (int si = 0; si < ns; si++) {
         uint64_t cur = spans[si].lo, end = spans[si].hi;
-        if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) { vka_mali_sync_from_gpu(cur, end - cur); continue; }
+        if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return;
         while (cur < end) {
             mali_auth_range todo[64]; size_t n = 0;
             pthread_mutex_lock(&g_mali_auth_mu);
             for (size_t i = 0; i < g_mali_auth_n && n < 64; i++) {
-                if (g_mali_auth[i].hi <= cur || g_mali_auth[i].fence > vka_done()) continue;
+                if (g_mali_auth[i].hi <= cur || g_mali_auth[i].fence == UINT64_MAX || g_mali_auth[i].fence > vka_done()) continue;
                 if (g_mali_auth[i].lo >= end) break;
                 uint64_t lo = g_mali_auth[i].lo > cur ? g_mali_auth[i].lo : cur;
                 uint64_t hi = g_mali_auth[i].hi < end ? g_mali_auth[i].hi : end;
