@@ -21,7 +21,7 @@ final class AdvancedTable {
 
         boolean shown() { return !tier.equals("internal"); }
         boolean developer() { return tier.equals("developer"); }
-        boolean experimental() { return !warn.isEmpty(); }
+        boolean experimental() { return warn.startsWith("Experimental."); }
         boolean owned() { return !owner.isEmpty(); }
         /** Whether the page lets the player set it: a launcher control owns the others */
         boolean editable() { return shown() && !owned(); }
