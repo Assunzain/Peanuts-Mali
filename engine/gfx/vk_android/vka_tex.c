@@ -381,7 +381,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     VkFormatFeatureFlags ff = feats(f->vk);
     VkImageUsageFlags u = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
     if (ff & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) u |= VK_IMAGE_USAGE_SAMPLED_BIT;
-    if ((ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) && !compressed(f)) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    if ((ff & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) && !compressed(f) && !f->bc_dec) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     if (ff & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) u |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     if ((ff & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) && (d->flags & NVN_TEXTURE_FLAGS_IMAGE)) u |= VK_IMAGE_USAGE_STORAGE_BIT;
     // Views in another format: only an 8-bit / BC / ASTC UNORM image as its sRGB twin (NVN sRGB formats are stored as UNORM, and UNORM textures have sRGB views; the
@@ -617,7 +617,7 @@ static int storage_sampled_content(const tex_t *t, const vka_fmt *f, unsigned pf
     int n2 = vka_nvn2();   // (vka_nvn2: captures too)
     // has_data 1: the header's NVN2 arm ignores it (coherent memory is tracked from zeros too, and reading the storage here would cost every texture made);
     // the NVN1 arm's data check is the mem_any below, at the first use only (vka_texcontent.h)
-    if (!t->pool || !vka_tc_sampled_content(n2, t->d.flags, pf, t->has_layout, compressed(f), f->kind, sampled, 1)) return 0;
+    if (!t->pool || !vka_tc_sampled_content(n2, t->d.flags, pf, t->has_layout, compressed(f) || f->bc_dec, f->kind, sampled, 1)) return 0;
     if (!n2 && !mem_any_mapped(c, t)) return 0;
     return !gpu_image_over(t->mem);
 }
@@ -631,8 +631,11 @@ static int storage_mode(const tex_t *t, const uint8_t *c, const vka_fmt *f, int 
     // through the page table and uploaded again when its mappings or those pages change (ST_SPARSE); render targets and images are GPU content. Its address is reserved, inaccessible
     // memory where nothing is mapped (no host alias on Android), so mem_any and the other checks below must not read it
     int sp = 0; unsigned pf = 0; if (t->pool && !nvn_pool_live(t->pool, &pf, &sp)) return ST_ZERO;   // a finalized pool: its memory may be unmapped (treg_dead)
-    if (sp) return sparse_sampled(t, f) ? ST_SPARSE : ST_ZERO;
-    int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0, comp = compressed(f);
+    if (sp) {
+        if (f->bc_dec) { VRED_ONCE("BC CPU fallback texture serial %llu uses a sparse virtual pool; sparse BC fallback is not implemented", (unsigned long long)t->serial); return ST_ZERO; }
+        return sparse_sampled(t, f) ? ST_SPARSE : ST_ZERO;
+    }
+    int linear = (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0, comp = compressed(f) || f->bc_dec;
     int is_vid = t->mem && dm_codec_is_video_mem(t->mem, t->L.size, NULL);
     // profile tex_dirty_upload on Android. nvn_texture.c ft_add write-protected every texture it registered at nvnTextureInitialize, and nvn_ft_poll found the CPU's
     // writes at each submission; Tears of the Kingdom faulted about 102,000 times on pages the CPU was still filling before any first use. Its pages are protected here instead,
