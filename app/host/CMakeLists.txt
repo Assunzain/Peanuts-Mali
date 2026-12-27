@@ -122,6 +122,7 @@ string(REPLACE ";" ":" NX_MOD_LIBS_STR "${NX_MOD_LIBS}")
 set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM_MOD_LIBS=\"${NX_MOD_LIBS_STR}\"")
 # engine/gfx without Metal: the NVN front (nvn/*.c), nn::vi, nvdrv, the CPU texture code; the Vulkan replay (engine/gfx/vk_android) answers for the rest
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
+list(APPEND GFX_C ${GFX}/vk_android/vka_bc_gpu.c)
 # Mali BCn staging decoder bridge (MIT; decoder implementation is already vendored under third_party/bc_decoder).
 set(BC_DECODER_DIR ${TP}/bc_decoder)
 list(APPEND GFX_C ${BC_DECODER_DIR}/bc_decoder.cpp ${GFX}/vk_android/vka_bc_dec.cpp)
