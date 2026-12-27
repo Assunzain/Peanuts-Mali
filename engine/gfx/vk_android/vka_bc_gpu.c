@@ -163,7 +163,19 @@ int vka_bc_gpu_dispatch(VkCommandBuffer cb, int nvn_format,
                         uint32_t row_blocks, uint32_t slice_rows) {
     int pipe_idx = -1;
     int vk_fmt = nvn_to_vk_bcn(nvn_format, &pipe_idx);
-    if (!cb || vk_fmt == VK_FORMAT_UNDEFINED || !width || !height || !depth) return 0;
+    if (!cb || !src_buf || !dst_buf || vk_fmt == VK_FORMAT_UNDEFINED || !width || !height || !depth) return 0;
+    uint32_t bpb = (nvn_format == 0x41 || nvn_format == 0x45 || nvn_format == 0x49 || nvn_format == 0x4A) ? 8u : 16u;
+    uint32_t out_bpp = (uint32_t)vka_bc_dst_bpp(nvn_format);
+    uint64_t min_src = (uint64_t)row_blocks * slice_rows * depth * bpb;
+    uint64_t min_dst = (uint64_t)width * height * depth * out_bpp;
+    VkDeviceSize align = V.sb_align ? V.sb_align : 16u;
+    if (!out_bpp || row_blocks < (width + 3u) / 4u || slice_rows < (height + 3u) / 4u ||
+        min_src > src_size || min_dst > dst_size ||
+        src_off % align || dst_off % align ||
+        src_size > V.props.limits.maxStorageBufferRange || dst_size > V.props.limits.maxStorageBufferRange ||
+        (width + 7u) / 8u > V.props.limits.maxComputeWorkGroupCount[0] ||
+        (height + 7u) / 8u > V.props.limits.maxComputeWorkGroupCount[1] ||
+        depth > V.props.limits.maxComputeWorkGroupCount[2]) return 0;
     if (!vka_bc_gpu_init()) return 0;
 
     VkDescriptorBufferInfo dst_info = {dst_buf, dst_off, dst_size};
