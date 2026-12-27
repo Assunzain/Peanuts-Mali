@@ -1330,7 +1330,9 @@ static uint64_t mali_sync_phys(uint64_t addr, uint64_t size, int to_gpu) {
             if (g_sg[i].mali_cached) mali_flush_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
         } else {
             if (g_sg[i].mali_cached) mali_inval_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
+            nvn_dirty_hold((const void *)(uintptr_t)cur, (size_t)chunk);
             memcpy((void *)(uintptr_t)cur, shadow, (size_t)chunk);
+            nvn_dirty_unhold();
         }
         pthread_rwlock_unlock(&g_rw);
         cur += chunk; rem -= chunk;
@@ -1349,7 +1351,7 @@ static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
         gpb_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer synchronization in virtual pool");
         done = mali_sync_phys(physical, mapped, to_gpu);
         if (!done) break;
-        cur += mapped; rem -= mapped;
+        cur += done; rem -= done;
     }
 }
 typedef struct { uint64_t lo, hi; } mali_auth_range;
