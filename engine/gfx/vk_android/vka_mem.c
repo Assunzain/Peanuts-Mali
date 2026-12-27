@@ -1513,7 +1513,7 @@ void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
 int vka_mali_auth_pending(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr) return 0;
     if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 1;
-    uint64_t done = vka_done(), end = addr + size;
+    uint64_t done = vka_done();
     mali_auth_range spans[16]; int ns = mali_auth_resolve_spans(addr, size, spans);
     pthread_mutex_lock(&g_mali_auth_mu);
     int pending = 0;
