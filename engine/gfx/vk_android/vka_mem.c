@@ -535,12 +535,77 @@ static void fd_alias_gpu_probe(void) {
 // Where a placement's time goes (logged every 256 placements): buffer and allocation, the protections read, the copy, the maps, the prefault, the protections put back
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
+static void mali_range_align(VkDeviceSize off, VkDeviceSize len, VkDeviceSize alloc_sz, VkDeviceSize *out_off, VkDeviceSize *out_sz) {
+    VkDeviceSize atom = V.props.limits.nonCoherentAtomSize;
+    if (atom <= 1 || (atom & (atom - 1))) atom = atom <= 1 ? 1 : 256;
+    VkDeviceSize a = off & ~(atom - 1), end = off + len;
+    VkDeviceSize e = (end + atom - 1) & ~(atom - 1);
+    *out_off = a; *out_sz = (e >= alloc_sz) ? VK_WHOLE_SIZE : (e - a);
+}
+static void mali_flush_range(VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize len, VkDeviceSize alloc_sz) {
+    VkDeviceSize a, sz; mali_range_align(off, len, alloc_sz, &a, &sz);
+    VkMappedMemoryRange mr = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = mem, .offset = a, .size = sz};
+    vk.vkFlushMappedMemoryRanges(V.dev, 1, &mr);
+}
+static void mali_inval_range(VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize len, VkDeviceSize alloc_sz) {
+    VkDeviceSize a, sz; mali_range_align(off, len, alloc_sz, &a, &sz);
+    VkMappedMemoryRange mr = {VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = mem, .offset = a, .size = sz};
+    vk.vkInvalidateMappedMemoryRanges(V.dev, 1, &mr);
+}
+static void mali_inval_boundary_atoms(VkDeviceMemory mem, VkDeviceSize off, VkDeviceSize len, VkDeviceSize alloc_sz) {
+    VkDeviceSize atom = V.props.limits.nonCoherentAtomSize;
+    if (atom <= 1 || (atom & (atom - 1))) return;
+    VkMappedMemoryRange r[2]; uint32_t n = 0; VkDeviceSize a = off & ~(atom - 1);
+    if (off != a) r[n++] = (VkMappedMemoryRange){VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = mem, .offset = a, .size = (a + atom >= alloc_sz) ? VK_WHOLE_SIZE : atom};
+    VkDeviceSize end = off + len, e_down = end & ~(atom - 1);
+    if (end != e_down && e_down != a) r[n++] = (VkMappedMemoryRange){VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, .memory = mem, .offset = e_down, .size = (e_down + atom >= alloc_sz) ? VK_WHOLE_SIZE : atom};
+    if (n) vk.vkInvalidateMappedMemoryRanges(V.dev, n, r);
+}
+
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
     vka_fd_memory exported = {.fd = -1};
     if (g_nsg == g_sgcap) {   // the table's room first: the insert below comes after the range is replaced. Segments are added only under g_pl, which the caller holds, so the room stays
         pthread_rwlock_wrlock(&g_rw); int room = sg_room(); pthread_rwlock_unlock(&g_rw);
         if (!room) { VRED("pool memory %#lx+%#llx: no memory for the segment table: not placed", (unsigned long)lo, (unsigned long long)n); return 0; }
+    }
+    // Mali shadow staging: keep guest RAM mapped normally and expose a separate Vulkan buffer.
+    // Activation remains gated until all CPU/GPU synchronization call sites are integrated.
+    if (V.mali_staging) {
+        if (!(s.buf = seg_buffer(n))) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkCreateBuffer failed", (unsigned long)lo, (unsigned long long)n); return 0; }
+        VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, s.buf, &mr);
+        int want_cached = VKA_ENV("DM_VK_MALI_HOST_CACHED", 0) != 0;
+        uint32_t mt = UINT32_MAX, mt_cached = UINT32_MAX;
+        for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++) {
+            if (!(mr.memoryTypeBits >> i & 1)) continue;
+            VkMemoryPropertyFlags f = V.memp.memoryTypes[i].propertyFlags;
+            if (want_cached && mt_cached == UINT32_MAX &&
+                (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
+                     (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) mt_cached = i;
+            if (mt == UINT32_MAX &&
+                (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                     (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) mt = i;
+        }
+        if (want_cached && mt_cached != UINT32_MAX) { mt = mt_cached; s.mali_cached = !(V.memp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT); }
+        if (mt == UINT32_MAX) { VRED("pool memory %#lx+%#llx: Mali shadow buffer has no compatible HOST_VISIBLE memory type", (unsigned long)lo, (unsigned long long)n); vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0; }
+        VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? &af : NULL, .allocationSize = mr.size, .memoryTypeIndex = mt};
+        if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &s.mem))) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); VRED("Mali shadow vkAllocateMemory failed: %d", r); return 0; }
+        if ((r = vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0))) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); VRED("Mali shadow vkBindBufferMemory failed: %d", r); return 0; }
+        void *mapped = NULL;
+        if ((r = vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &mapped)) || !mapped) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); VRED("Mali shadow vkMapMemory failed: %d", r); return 0; }
+        memcpy(mapped, (const void *)lo, n);
+        s.mem_size = mr.size; s.mali_mapped = mapped;
+        if (s.mali_cached) mali_flush_range(s.mem, 0, n, s.mem_size);
+        if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
+        if (!lock_whole()) pthread_rwlock_wrlock(&g_rw);
+        sg_insert(&s); g_placed_bytes += n;
+        if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes;
+        t_place_bytes += n;
+        if (!lock_whole()) pthread_rwlock_unlock(&g_rw);
+        vka_mem_grew(n);
+        VLOG("Mali shadow segment %#lx+%#llx allocated (host memory type %u, cached=%d)", (unsigned long)lo, (unsigned long long)n, mt, s.mali_cached);
+        return 1;
     }
     if (V.fd_alias) {
         fd_alias_gpu_probe();
@@ -666,7 +731,7 @@ static int detach(int i, segvec *v) {   // caller holds g_pl, and g_rw for writi
 _Atomic uint32_t vka_seg_gen;   // bumped whenever a segment's buffer is destroyed: views made over segment buffers (vka_tbuf.c) are made again
 static void seg_free(const seg_t *s, int waited, uint64_t fence) {
     atomic_fetch_add(&vka_seg_gen, 1);
-    if (waited) { if (s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
+    if (waited) { if (s->mali_mapped || s->fd_alias) vk.vkUnmapMemory(V.dev, s->mem); vk.vkDestroyBuffer(V.dev, s->buf, NULL); vk.vkFreeMemory(V.dev, s->mem, NULL); return; }
     static _Atomic int nk; if (atomic_fetch_add(&nk, 1) < 8) VRED("giving back pool memory %#lx+%#zx: the GPU is not known to be done with it (fence %llu%s): its Vulkan memory is kept, not freed",
                                                                (unsigned long)s->lo, (size_t)(s->hi - s->lo), (unsigned long long)fence, vka_hung() ? ", GPU hang" : " not reached in the hang time");
 }
@@ -748,6 +813,12 @@ static void seg_free_defer_cb(void *arg) {
 }
 static void unplace(const seg_t *sp) {
     seg_t s = *sp; size_t n = s.hi - s.lo;
+    if (s.mali_mapped) {
+        uint64_t fence = vka_fence_last();
+        int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+        seg_free(&s, waited, fence);
+        return;
+    }
     uint64_t fence = vka_fence_last();
     int defer = !s.fd_alias && defer_free_on() && __atomic_load_n(&g_resv, __ATOMIC_ACQUIRE) == 1 && !vka_hung();
     uint64_t fw0 = mono_ns();
