@@ -576,6 +576,7 @@ DM_VK_TABLE_POOL	developer	Memory			text			both
 DM_VK_TABLE_PREMAKE	developer	Graphics			text			both						
 DM_VK_TBUF	developer	Graphics			text			both						
 DM_VK_TBUF_COPY	developer	Graphics			text		Per profile: 0 (off) when the game profile sets tbuf_copy off, 1 (on) otherwise	both						
+DM_VK_MALI_PASS_DUP_NULL	developer	Graphics	Mali duplicate attachment workaround	duplicate color targets cause a visible attachment issue on a supported Mali driver	toggle	Off=0;On=1	Off (0)	both	Experimental: removes redundant duplicate color slots for a pass and splits the pass before a later draw writes an omitted slot. Default off; validate on the exact GPU and driver.					
 DM_VK_TBUF_GW	developer	Graphics			text			both						
 DM_VK_TBUF_LOG	developer	Diagnostics			text			both						
 DM_VK_TBUF_STATIC	developer	Graphics			text		1: on for every game; 0 copies every submission	both						
