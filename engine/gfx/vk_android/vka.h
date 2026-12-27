@@ -728,6 +728,7 @@ int vka_rp_depth(uint32_t *w, uint32_t *h);   // the open pass has a depth / ste
 void vka_rp_zstats(char *b, size_t n);   // DM_VK_PARTLOG: the depth state of the part's draws into depth targets, then reset (vka_draw.c)
 void vka_rp_note_ts(void);                 // a timestamp recorded (inside the open pass or not: counted when one is open)
 int vka_rp_game_barrier(uint32_t bits);                // a game barrier (OP_BARRIER): 1 = taken inside the open pass (DM_VK_BAR_KEEP), 0 = the caller ends the pass and records a full barrier
+void vka_mali_dup_stats(char *b, size_t n);
 void vka_rp_bar_stats(char *b, size_t n, double frames);
 void vka_rp_dfeed_stats(char *b, size_t n, double frames);   // depth feedback splits (vka_dloop.h vka_dfeed_split), with the replay statistics
 void vka_rp_prep_clear(const p_set_rt *rt, int has_rt); // before a clear of these targets: a pass or pending clears of other targets end

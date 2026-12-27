@@ -153,6 +153,7 @@ static struct {
     int oqsys;                                           // a draw of the pass announced the feedback loop for an occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
     struct { vka_img *im, *sh; uint32_t lv, l0, nl, bw, bh; VkBuffer zb; VkDeviceSize zo; } bc[8]; int nbc;   // block-compressed targets drawn through their shadows (bcrt_attach), copied back at the pass end   // zb is the staging buffer of a depth texture drawn through a colour view (zrt_attach)
     int rsc; float rsf;                                  // its targets are scaled images (DM_RES_SCALE, vka_rp_rs), and the factor (1.0 when not): viewports and scissors are scaled by it
+    uint8_t dup_null;                                   // Mali duplicate colour slots omitted from this pass; split before a later draw writes one
 } R;
 // Inline uniform updates (OP_UPDATE_UB) that came with a render pass open (DM_VK_UB_DEFER, default 1): Vulkan forbids vkCmdCopyBuffer inside a rendering pass, and ending the
 // pass for each update split Splatoon Raiders' 6400x6400 ink-map occlusion-query pass 150-1,550 times a frame (7 inline updates per query). While R.on is open, the updates are
@@ -366,6 +367,16 @@ void vka_rp_zstats(char *b, size_t n) {
 void vka_rp_note_ts(void) { if (R.on && R.df) g_zs.nts++; if (g_zlog_pass && zlog_room()) VLOG("zlog timestamp inside pass %llu", (unsigned long long)vka_n_rp); }
 // Game barriers (OP_BARRIER) that came with a pass open: taken inside it (DM_VK_BAR_KEEP), ended it at once, ended it later at a draw that needed it (bar_hazard)
 static uint64_t g_bar_in, g_bar_kept, g_bar_late;
+// M11C: Mali render-pass duplicate attachment workaround counters (opt-in; default off).
+static _Atomic uint64_t g_mali_dup_passes, g_mali_dup_slots, g_mali_dup_dropped, g_mali_dup_split;
+static int mali_pass_dup_null_on(void) { return VKA_ENV("DM_VK_MALI_PASS_DUP_NULL", 0) != 0; }
+void vka_mali_dup_stats(char *b, size_t n) {
+    snprintf(b, n, "Mali duplicate attachments: passes=%llu slots=%llu dropped=%llu split=%llu on=%d",
+        (unsigned long long)atomic_load_explicit(&g_mali_dup_passes, memory_order_relaxed),
+        (unsigned long long)atomic_load_explicit(&g_mali_dup_slots, memory_order_relaxed),
+        (unsigned long long)atomic_load_explicit(&g_mali_dup_dropped, memory_order_relaxed),
+        (unsigned long long)atomic_load_explicit(&g_mali_dup_split, memory_order_relaxed), mali_pass_dup_null_on());
+}
 int vka_rp_on(void) { return R.on; }
 void vka_rp_end(void) {
     vka_rcg_close();   // DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
@@ -572,10 +583,10 @@ static inline void rs_sc(const p_scissor *sc, int rsc, int64_t *x0, int64_t *y0,
 }
 
 // colour attachments written only by shader image stores must keep DONT_CARE store on TBDRs (avoid stale tile overwrite)
-static uint8_t draw_rast_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
+static uint32_t draw_rast_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) {
     if (d->rast_discard || !sh[1] || !sh[1]->e) return 0;
-    uint8_t m = 0; uint32_t fo = sh[1]->e->fout_mask;
-    for (int i = 0; i < 8; i++) if ((fo >> i & 1) && ((d->chmask.mask >> (4 * i)) & 0xf) && sh[1]->fcomp[i]) m |= (uint8_t)(1u << i);
+    uint32_t m = 0; uint32_t fo = sh[1]->e->fout_mask;
+    for (int i = 0; i < 8; i++) if ((fo >> i & 1) && ((d->chmask.mask >> (4 * i)) & 0xf) && sh[1]->fcomp[i]) m |= (1u << i);
     return m;
 }
 static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, vka_img *const catt[8], int n);   // (below, after g_wk)
@@ -652,6 +663,29 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         vka_img_color_written_nobc(im, lv);   // BC alias sync queued at vka_rp_end with the pass's dirty write rect
     }
     R.ncolor = (uint32_t)n;
+    // M11C: drop only duplicate image-view slots that this opening draw will not write.
+    // Keep the original attachment metadata (catt/cim/fb_im) for alias tracking and hazards.
+    if (mali_pass_dup_null_on()) {
+        uint32_t writes = draw_rast_colors(sh, d);
+        int counted = 0;
+        for (int i = 1; i < n; i++) {
+            if (!ca[i].imageView) continue;
+            for (int j = 0; j < i; j++) {
+                if (!ca[j].imageView || ca[j].imageView != ca[i].imageView) continue;
+                if (!counted) { atomic_fetch_add_explicit(&g_mali_dup_passes, 1, memory_order_relaxed); counted = 1; }
+                atomic_fetch_add_explicit(&g_mali_dup_slots, 1, memory_order_relaxed);
+                uint32_t wi = (writes >> i) & 1u, wj = (writes >> j) & 1u;
+                if (wi && wj) continue;
+                int drop = i;
+                ca[drop].imageView = VK_NULL_HANDLE;
+                R.cf[drop] = VK_FORMAT_UNDEFINED;
+                R.ckind[drop] = 0;
+                R.dup_null |= (uint8_t)(1u << drop);
+                atomic_fetch_add_explicit(&g_mali_dup_dropped, 1, memory_order_relaxed);
+                if (drop == i) break;
+            }
+        }
+    }
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL;
     if (has_rt && rt->depth) {
         vka_img *im = vka_tex_get(rt->depth, g_cb);
@@ -3246,6 +3280,14 @@ DRAW_STEP int draw_pass_prepare(draw_st *c) {
     if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) vka_rp_end();   // bounded draw ranges
     // reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
+    if (same_targets && R.dup_null && !d->rast_discard && sh[1] && sh[1]->e) {
+        uint32_t writes = draw_rast_colors(sh, d);
+        if (writes & R.dup_null) {
+            atomic_fetch_add_explicit(&g_mali_dup_split, 1, memory_order_relaxed);
+            vka_rp_end();
+            same_targets = 0;
+        }
+    }
     uint64_t depth_checked_pass = UINT64_MAX;
     if (same_targets && (R.df || R.sf)) {
         int ds = 0;
