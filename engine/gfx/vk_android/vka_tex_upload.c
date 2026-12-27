@@ -85,6 +85,7 @@ void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // the sam
 // scratch memory, in pieces of at most 4 MiB; the part of the last row past the storage's end is zeros (the storage holds exactly the elements, nothing past it is read).
 // *nbytes (may be NULL): the bytes copied, added. 0 = no scratch, or no command buffer after a GPU hang (vka_up_point)
 static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes) {
+    if (V.mali_staging && !vka_mali_auth_pending((uint64_t)(uintptr_t)t->mem, t->L.size)) vka_mali_auth_reconcile((uint64_t)(uintptr_t)t->mem, t->L.size);
     size_t pitch = (size_t)im->w * im->f.bpb, size = t->L.size; uint32_t step = pitch ? (uint32_t)((4u << 20) / pitch) : 0; if (!step) step = 1;
     if (r1 > im->h) r1 = im->h;
     for (uint32_t y0 = r0; y0 < r1; y0 += step) {
