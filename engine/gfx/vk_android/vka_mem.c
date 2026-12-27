@@ -67,7 +67,7 @@ static void logq_flush(void) {
 static void fb_placed(uintptr_t lo, uintptr_t hi);           // File-backed pools (below): a placement took [lo, hi) from the file
 static void fb_gone(uintptr_t lo, uintptr_t hi, int back);   // a pool's range finalized (back 1: its pieces go back to anonymous memory) or released (0: dropped)
 typedef struct { uintptr_t lo, hi; VkDeviceMemory mem; VkBuffer buf; VkDeviceAddress bda; int refs, fd_alias;
-                 VkDeviceSize boff; } seg_t;   // boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
+                 VkDeviceSize boff, mem_size; void *mali_mapped; uint8_t mali_cached; } seg_t;   // boff, the offset of lo in buf: 0 in the table; a lookup's answer for a segment with holes is the part between two holes (lookup)
 static seg_t *g_sg; static int g_nsg, g_sgcap;   // sorted by lo, disjoint
 // Bumped (under g_rw for writing) whenever a segment comes or goes: the replay's per-thread lookup cache (vka_addr, vka_addr_run) holds while it stands
 static _Atomic uint64_t g_sg_gen = 1;
@@ -601,11 +601,11 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         s.mem_size = mr.size; s.mali_mapped = mapped;
         if (s.mali_cached) mali_flush_range(s.mem, 0, n, s.mem_size);
         if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
-        if (!lock_whole()) pthread_rwlock_wrlock(&g_rw);
+        pthread_rwlock_wrlock(&g_rw);
         sg_insert(&s); g_placed_bytes += n;
         if (g_placed_bytes > g_placed_peak) g_placed_peak = g_placed_bytes;
         t_place_bytes += n;
-        if (!lock_whole()) pthread_rwlock_unlock(&g_rw);
+        pthread_rwlock_unlock(&g_rw);
         vka_mem_grew(n);
         VLOG("Mali shadow segment %#lx+%#llx allocated (host memory type %u, cached=%d)", (unsigned long)lo, (unsigned long long)n, mt, s.mali_cached);
         return 1;
