@@ -1562,6 +1562,13 @@ void vka_mali_auth_commit(uint64_t fence) {
         if (g_mali_auth[i].fence == UINT64_MAX) g_mali_auth[i].fence = fence;
     pthread_mutex_unlock(&g_mali_auth_mu);
 }
+int vka_mali_auth_wait_reconcile(uint64_t addr, uint64_t size) {
+    uint64_t fence = vka_mali_auth_pending_fence(addr, size);
+    if (fence == UINT64_MAX || fence > vka_fence_queued()) return 0;
+    if (fence && (!vka_wait_done(fence, vka_hang_ns()) || vka_hung())) return 0;
+    vka_mali_auth_reconcile(addr, size);
+    return !vka_mali_auth_pending(addr, size);
+}
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
     mali_auth_range spans[16]; int ns = mali_auth_resolve_spans(addr, size, spans);
