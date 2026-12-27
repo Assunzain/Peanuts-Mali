@@ -3596,6 +3596,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
     } else if (mesh) {   // count workgroups of the task shader, or of the mesh shader without one (the device's limit per dimension: maxTaskWorkGroupCount / maxMeshWorkGroupCount, 65535 on the Adreno 840)
         if (ind) {
             VkBuffer b; VkDeviceSize o;
+            vka_tex_gw_sync_cpu_to_gpu(ind, 12, 1);
             if (!vka_mdx_args(ind, &b, &o)) SKIPU(UNP_INDIRECT, ind, /* counted */ "indirect mesh draw record at %#llx not in placed guest RAM, or its {count, 1, 1} copy not made: skipped", (unsigned long long)ind);
             if (vk.vkCmdDrawMeshTasksIndirectEXT) vk.vkCmdDrawMeshTasksIndirectEXT(g_cb, b, o, 1, 12);
             else SKIPD(VKS_FEATURE, "vkCmdDrawMeshTasksIndirectEXT not available: skipped");
@@ -3650,6 +3651,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
         else {
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // bounded index range
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
+            if (ibytes) vka_tex_gw_sync_cpu_to_gpu(di->ibuf, ibytes, 1);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
         }
         ib_bind(ib, io, ibytes, it);
