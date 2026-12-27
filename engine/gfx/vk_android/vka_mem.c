@@ -1505,6 +1505,7 @@ static void mali_auth_clear_one(uint64_t lo, uint64_t hi) {
 void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
     if (!size || size > UINT64_MAX - addr) return;
     mali_auth_range spans[16]; int n = mali_auth_resolve_spans(addr, size, spans);
+    if (!n) { mali_auth_clear_one(addr, addr + size); return; }
     for (int i = 0; i < n; i++) mali_auth_clear_one(spans[i].lo, spans[i].hi);
 }
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
