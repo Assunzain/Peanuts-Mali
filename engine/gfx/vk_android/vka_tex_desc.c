@@ -42,7 +42,7 @@ static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, V
     int listed = img_lists(im, fmt) || fmt == raw_unorm_twin(im->f.vk);
     if (!listed) {   // a format outside the image's format list (img_create): its own format instead; the pair is learned for the images made from now on (Learned view formats)
         int learned = 0;   // (only uncompressed colour formats of one texel size: vl_learn checks the pair)
-        if (im->f.kind <= 2 && !compressed(&im->f)) { pthread_mutex_lock(&g_vlmu); learned = vl_learn(im->f.vk, fmt, im->rsc ? (uint32_t)im->d.width : im->w, im->rsc ? (uint32_t)im->d.height : im->h); /* by the texture's size for a scaled image (DM_RES_SCALE) */ pthread_mutex_unlock(&g_vlmu); }
+        if (im->f.kind <= 2 && !compressed(&im->f) && !im->f.bc_dec) { pthread_mutex_lock(&g_vlmu); learned = vl_learn(im->f.vk, fmt, im->rsc ? (uint32_t)im->d.width : im->w, im->rsc ? (uint32_t)im->d.height : im->h); /* by the texture's size for a scaled image (DM_RES_SCALE) */ pthread_mutex_unlock(&g_vlmu); }
         if (learned)
             VLOG("image VkFormat %d (NVN %#x, %ux%u) asked for a view as VkFormat %d, which its format list does not have: viewed in its own format; learned (images of this format and size made from now on, and in the next runs, take it)", im->f.vk, im->d.format, im->w, im->h, fmt);
         else { static struct { VkFormat a, b; } seen[32]; static int ns; int k = 0;
@@ -537,7 +537,7 @@ static VkFormat img_view_learn_fmt(VkFormat need, vka_img *im) {
     if (listed) return VK_FORMAT_UNDEFINED;
     pthread_mutex_lock(&g_vlmu);
     int ok = vl_pair_ok(im->f.vk, need);
-    if (ok && vl_learn(im->f.vk, need, 0, 0))
+    if (ok && !im->f.bc_dec && vl_learn(im->f.vk, need, 0, 0))
         VLOG("image VkFormat %d (NVN %#x, %ux%u) bound as a shader image through a view as VkFormat %d: learned for image-intent textures of that format at every size", im->f.vk, im->d.format, im->w, im->h, need);
     pthread_mutex_unlock(&g_vlmu);
     return ok ? need : VK_FORMAT_UNDEFINED;
@@ -566,7 +566,7 @@ static int relist_takes(const vka_img *im, VkFormat v) {
     pthread_mutex_lock(&g_vlmu);
     int ok = vl_pair_ok(im->f.vk, v);
     if (ok) {
-        if (vl_learn(im->f.vk, v, im->w, im->h))
+        if (!im->f.bc_dec && vl_learn(im->f.vk, v, im->w, im->h))
             VLOG("image VkFormat %d (NVN %#x, %ux%u) asked for a sampled view as VkFormat %d, which its format list does not have: learned (images of this format and size made from now on, and in the next runs, take it); this image is remade with it", im->f.vk, im->d.format, im->w, im->h, v);
         VkFormat x[VKFL_MAX]; int n = vl_formats(im->f.vk, im->w, im->h, (im->d.flags & NVN_TEXTURE_FLAGS_IMAGE) || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT), x, VL_PER_IMAGE); ok = 0;
         for (int k = 0; k < n; k++) ok |= x[k] == v;
