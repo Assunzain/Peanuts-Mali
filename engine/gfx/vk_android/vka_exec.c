@@ -819,6 +819,7 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     g_rec_ns += now_ns() - g_sub_t0;
     g_hrec[fence % NHREC] = (typeof(g_hrec[0])){fence, g_frame, S.serial, g_stat_draws - g_sub_draws0, g_stat_ops - g_sub_ops0, g_stat_skipped - g_sub_skip0, now_ns() - g_sub_t0, 0};
     vka_tex_gw_commit(fence);
+    vka_mali_auth_commit(fence);
     vka_floor_commit(tail);
     tc0 = now_ns();
     vka_up_flush(); vka_up_throttle();   // before the submission that may use what it made
