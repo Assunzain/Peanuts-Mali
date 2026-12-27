@@ -880,7 +880,6 @@ void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); g
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
     vka_tex_gw_sync_cpu_to_gpu(src, n, 1);
     vka_tex_gw_copy(src, dst, n);
-    vka_mali_auth_mark_gpu(dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
         uint64_t a = vka_gpu_addr_run(src, n, &sb, &so), b = vka_gpu_addr_run(dst, n, &db, &dof), k = a < b ? a : b;   // resolve virtual pool buffers
@@ -891,23 +890,25 @@ static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
 }
 static void buf_fill(uint64_t dst, uint64_t n, uint32_t value) {
     vka_tex_gw_fill(dst, n, value);
-    vka_mali_auth_mark_gpu(dst, n);
     if ((dst | n) & 3) { VRED_ONCE("buffer fill at %#llx of %llu bytes is not 4-byte aligned", (unsigned long long)dst, (unsigned long long)n); return; }
     while (n) {
         VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst, n, &b, &o);   // resolve virtual pool buffers
         if (!k) { VRED_ONCE("buffer fill at %#llx is not in placed guest RAM", (unsigned long long)dst); return; }
-        vk.vkCmdFillBuffer(g_cb, b, o, k & ~3ull, value); dst += k; n -= k;
+        vk.vkCmdFillBuffer(g_cb, b, o, k & ~3ull, value);
+        vka_mali_auth_mark_gpu(dst, k & ~3ull);
+        dst += k; n -= k;
     }
 }
 static void buf_update(const void *data, uint64_t dst, uint64_t n) {   // inline data, in GPU order: through scratch memory
     vka_tex_gw_update(dst, n, data);
-    vka_mali_auth_mark_gpu(dst, n);
     vka_span s; if (!n || !vka_scratch(n, 16, &s)) return;
     memcpy(s.ptr, data, n);
     for (uint64_t done = 0; done < n;) {
         VkBuffer b; VkDeviceSize o; uint64_t k = vka_gpu_addr_run(dst + done, n - done, &b, &o);   // resolve virtual pool buffers
         if (!k) { VRED_ONCE("inline buffer update at %#llx is not in placed guest RAM", (unsigned long long)(dst + done)); return; }
-        VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c); done += k;
+        VkBufferCopy c = {s.off + done, o, k}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &c);
+        vka_mali_auth_mark_gpu(dst + done, k);
+        done += k;
     }
 }
 
