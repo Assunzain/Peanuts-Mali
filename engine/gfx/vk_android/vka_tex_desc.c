@@ -741,6 +741,7 @@ int vka_tex_id_in_pass(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+enum { VM_SETS = 2048, VM_WAYS = 4 };   // four-way set associative, 8,192 entries total
 typedef struct { int id; uint8_t dim; uint32_t ver, gen; vka_img *im; VkImageView v; VkFormat fmt; vksm_stamp stamp; } vmemo;
 typedef struct { vmemo e[VM_SETS][VM_WAYS]; uint8_t rr[VM_SETS]; } vm_tab;
 static vm_tab g_vm;
