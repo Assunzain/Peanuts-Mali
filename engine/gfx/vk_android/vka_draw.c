@@ -1005,7 +1005,7 @@ static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as th
 static int rd_cb(void *ctx, uint64_t addr, void *out, size_t n) {
     (void)ctx;
     // skip double vka_cpu_read_gpu and skip g_tmu entirely when no pending GPU writes exist
-    if (n && VKA_ENV("DM_VK_RD_GW", 1) && vka_tex_gw_has() && vka_cpu_read_gpu(addr, n, out)) {
+    if (n && VKA_ENV("DM_VK_RD_GW", 1) && vka_tex_gw_has() && (!V.mali_staging || !vka_mali_auth_pending(addr, n)) && vka_cpu_read_gpu(addr, n, out)) {
         if (vka_tex_gw_overlay(addr, n, out)) { if (UB.q.n) ub_apply(addr, out, n); return 1; }
     }
     return cpu_read(addr, out, n);
