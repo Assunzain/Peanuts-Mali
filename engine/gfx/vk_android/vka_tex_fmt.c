@@ -77,8 +77,10 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
+    const VkFormatFeatureFlags bc_need = VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+    VkFormatFeatureFlags native_features = e.vk != VK_FORMAT_UNDEFINED ? feats(e.vk) : 0;
     int native_ok = e.vk != VK_FORMAT_UNDEFINED && bpb &&
-        (feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT));
+        (vka_bc_is_bcn(nf) ? (native_features & bc_need) == bc_need : (native_features & bc_need) != 0);
     // Mali devices without native BCn sampling use a decoded, uncompressed image.
     // Keep guest block geometry in nvn_deswizzle/upload; vka_fmt describes the Vulkan destination.
     if (!native_ok && vka_bc_is_bcn(nf)) {
@@ -87,7 +89,8 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
         VkFormat decoded = out_bpp == 8 ? VK_FORMAT_R16G16B16A16_SFLOAT :
             e.srgb ? VK_FORMAT_R8G8B8A8_SRGB :
             snorm ? VK_FORMAT_R8G8B8A8_SNORM : VK_FORMAT_R8G8B8A8_UNORM;
-        if (out_bpp && (feats(decoded) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
+        VkFormatFeatureFlags decoded_features = feats(decoded);
+        if (out_bpp && (decoded_features & bc_need) == bc_need) {
             *o = (vka_fmt){decoded, decoded, 0, 0, (uint8_t)out_bpp, 1, 1};
             VLOG("BCn fallback: NVN format %#x decoded to VkFormat %d", nf, decoded);
             return 1;
