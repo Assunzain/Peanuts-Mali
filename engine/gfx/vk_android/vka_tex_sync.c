@@ -152,6 +152,7 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
         vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof geometry[i], geometry[i]);
         vk.vkCmdDispatch(cb, (geometry[i][7] + 63) / 64, 1, 1);
     }
+    vka_mali_auth_mark_gpu((uint64_t)(uintptr_t)im->mem, im->L.size);
     static _Atomic unsigned logs;
     unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 16 || !(n & 255))
@@ -261,7 +262,11 @@ void vka_tex_writeback(VkCommandBuffer cb) {
             VRED_ONCE("linear texture serial %llu (format %#x, row %zu): cannot be copied back into its storage (%s): the CPU reads what it held", (unsigned long long)im->serial, im->d.format, row, segs);
             unref_locked(im); continue; }
         if (!any) { vka_barrier(cb); any = 1; }
-        for (int k = 0; k < nrun; k++) vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, cbuf[k], 1, &cs[k]);
+        for (int k = 0; k < nrun; k++) {
+            vk.vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, cbuf[k], 1, &cs[k]);
+            uint64_t base = (uint64_t)(uintptr_t)im->mem + (uint64_t)cs[k].imageOffset.y * row;
+            for (uint32_t y = 0; y < cs[k].imageExtent.height; y++) vka_mali_auth_mark_gpu(base + (uint64_t)y * row, (uint64_t)im->w * bpb);
+        }
         im->wb_fence = vka_fence_last();   // (the submission this copy is recorded in, as vka_img_written's last_fence: vka_wbfollow.h)
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 4) VLOG("linear texture serial %llu %ux%u format %#x: the GPU's content copied back into its storage", (unsigned long long)im->serial, im->w, h, im->d.format);
         unref_locked(im);
