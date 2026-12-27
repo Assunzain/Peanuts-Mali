@@ -2563,7 +2563,7 @@ void vka_dyn_invalidate(void) { DY.valid = 0; VB.valid = 0; VBC.valid = 0; IB.va
 // submission. A draw joins only when nothing was recorded since the run's last one (the encoder's call count): anything else closes the run and the draw is drawn alone.
 // Variants are rewritten from the library's SPIR-V when a run first asks for them; a pair without both is never instanced. DM_VK_INSTANCE=1 turns the runs on (live; off by default)
 uint64_t vka_enc_total(void); int vka_enc_on(void);
-enum { INST_LOC = 30, INST_BIND = 31, INST_CAP = 256 };
+enum { INST_LOC = 30, INST_BIND = 31, INST_CAP = 512 };
 typedef struct { uint32_t binding, type; uint64_t a, b, c; } ikw;   // a write as compared: buffer, offset, range / sampler, view, layout
 typedef struct {
     int valid; VkPipeline p; VkBuffer ib; VkDeviceSize io; VkIndexType it; uint32_t cnt; int32_t bv; uint64_t mark; vka_gmem_gen_t mem_gen;   // bounded draw ranges + pair gen
@@ -2732,6 +2732,13 @@ void vka_draw_pace(char *b, size_t n, double *draw_us) {
     }
     if (o < n) o += (size_t)snprintf(b + o, n - o, "%svertex input kept %.0f %% (DM_VK_VIN_SKIP), vertex buffers kept %.0f %%, driver segments %.0f %% by their inputs (DM_VK_DRV_STAMP) of %.0f %% bound again",
                                       o ? "; " : "", vk + vb ? 100.0 * vk / (double)(vk + vb) : 0.0, bk + bb ? 100.0 * bk / (double)(bk + bb) : 0.0, dh ? 100.0 * ds / (double)dh : 0.0, dh + dm ? 100.0 * dh / (double)(dh + dm) : 0.0);
+    if (g_inst_on && o < n) {
+        o += (size_t)snprintf(b + o, n - o, "; instancing %llu runs, %.1f joined/run, %.0f%% fast joins, %llu fallbacks",
+                              (unsigned long long)g_inst_runs, g_inst_runs ? (double)g_inst_joined / (double)g_inst_runs : 0.0,
+                              g_inst_joined ? 100.0 * (double)g_inst_fast / (double)g_inst_joined : 0.0,
+                              (unsigned long long)g_inst_falls);
+        g_inst_runs = g_inst_joined = g_inst_falls = g_inst_fast = 0;
+    }
 }
 #include "vka_memu_draw.inc"
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
