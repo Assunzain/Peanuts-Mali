@@ -408,22 +408,36 @@ int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out) {
 
 // Guest range [addr, addr + n) as the GPU sees it after the writes recorded so far (for a uniform buffer shadowed in scratch while inline updates are deferred in an open pass):
 // 1 = known and written to out (or, when out is NULL, known without reading), 0 = an uncompleted opaque write or a copy from a range with a pending write shows in [addr, addr + n) (newer writes do not cover all its bytes there)
+int vka_tex_gw_pending_fence(uint64_t addr, uint64_t n, uint64_t since_seq, int *need_flush, uint64_t *wait_fence) {
+    if (!need_flush || !wait_fence) return 0;
+    *need_flush = 0; *wait_fence = 0;
+    if (!n || n > UINT64_MAX - addr) return 0;
+    uint64_t end = addr + n, done = vka_done();
+    int any = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = g_ngw - 1; i >= 0; i--) {
+        const gw_t *w = &g_gw[i];
+        if (w->seq <= since_seq) break;
+        if (w->lo < end && addr < w->hi) {
+            if (!w->fence) { *need_flush = 1; any = 1; break; }
+            if (w->fence > done) { if (w->fence > *wait_fence) *wait_fence = w->fence; any = 1; }
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return any;
+}
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
     if (out && V.mali_staging && n <= UINT64_MAX - addr) {
-        /* Only read back GPU-authoritative bytes after every overlapping tracked write is complete.
-         * An unsubmitted/queued opaque write remains unreadable and the overlay below reports that. */
-        uint64_t end = addr + n, done = vka_done(); int pending = 0;
-        pthread_mutex_lock(&g_tmu);
-        for (int i = 0; i < g_ngw; i++) {
-            const gw_t *w = &g_gw[i];
-            if (w->lo < end && w->hi > addr && (!w->fence || w->fence > done)) { pending = 1; break; }
+        int need_flush = 0; uint64_t wait_fence = 0;
+        if (vka_tex_gw_pending_fence(addr, n, 0, &need_flush, &wait_fence)) {
+            if (need_flush || wait_fence > vka_fence_queued()) return 0;
+            if (wait_fence && (!vka_wait_done(wait_fence, vka_hang_ns()) || vka_hung())) return 0;
         }
-        pthread_mutex_unlock(&g_tmu);
-        if (!pending) {
-            if (vka_mali_auth_pending(addr, n)) return 0;
-            vka_mali_auth_reconcile(addr, n);
-        }
+        uint64_t auth_fence = vka_mali_auth_pending_fence(addr, n);
+        if (auth_fence == UINT64_MAX || auth_fence > vka_fence_queued()) return 0;
+        if (auth_fence && (!vka_wait_done(auth_fence, vka_hang_ns()) || vka_hung())) return 0;
+        vka_mali_auth_reconcile(addr, n);
     }
     if (out) {
         if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);   // resolve virtual pool bytes
