@@ -3394,15 +3394,17 @@ DRAW_STEP int draw_bind(draw_st *c) {
                 && !(k->vin_u | k->vin_s) && k->fs_variant == DMSH_VK_MOD_BASE && lay->push && vka_enc_on() && inst_ib(di, &i_ib, &i_io, &i_it);
     if (g_inst_on) {
         g_inst_seen++;
-        int why = mesh ? IREJ_MESH : !di ? IREJ_NON_INDEXED : di->ind ? IREJ_INDIRECT :
-            expand ? IREJ_EXPANDED : di->instances > 1 ? IREJ_MULTI_INSTANCE :
-            d->b.base_instance != 0 ? IREJ_BASE_INSTANCE : (!sh[1] || sh[2] || sh[3] || sh[4]) ? IREJ_SHADER_STAGES :
-            (d->rast_discard || tfc) ? IREJ_RASTER :
-            (!V.vin_dyn || VI.instance_stream || V.max_vin_bindings <= INST_BIND || V.props.limits.maxVertexInputAttributes <= INST_LOC) ? IREJ_VERTEX_INPUT :
-            ((k->vin_u | k->vin_s) || k->fs_variant != DMSH_VK_MOD_BASE) ? IREJ_RETYPE :
-            !lay->push ? IREJ_LAYOUT : !vka_enc_on() ? IREJ_ENCODER :
-            !inst_ib(di, &i_ib, &i_io, &i_it) ? IREJ_INDEX_RANGE : IREJ_N;
-        if (icand) g_inst_eligible++; else if (why < IREJ_N) g_inst_rej[why]++;
+        if (icand) g_inst_eligible++;
+        else {
+            int why = mesh ? IREJ_MESH : !di ? IREJ_NON_INDEXED : di->ind ? IREJ_INDIRECT :
+                expand ? IREJ_EXPANDED : di->instances > 1 ? IREJ_MULTI_INSTANCE :
+                d->b.base_instance != 0 ? IREJ_BASE_INSTANCE : (!sh[1] || sh[2] || sh[3] || sh[4]) ? IREJ_SHADER_STAGES :
+                (d->rast_discard || tfc) ? IREJ_RASTER :
+                (!V.vin_dyn || VI.instance_stream || V.max_vin_bindings <= INST_BIND || V.props.limits.maxVertexInputAttributes <= INST_LOC) ? IREJ_VERTEX_INPUT :
+                ((k->vin_u | k->vin_s) || k->fs_variant != DMSH_VK_MOD_BASE) ? IREJ_RETYPE :
+                !lay->push ? IREJ_LAYOUT : !vka_enc_on() ? IREJ_ENCODER : IREJ_INDEX_RANGE;
+            if (why < IREJ_N) g_inst_rej[why]++;
+        }
     }
     int ijoin = icand && RUN.open && p == RUN.base.p && DY.valid && DY.pipe == RUN.ipipe && vka_enc_total() == RUN.mark && inst_same_draw(&RUN.base, i_ib, i_io, i_it, di, d);
     if (!ijoin) {
