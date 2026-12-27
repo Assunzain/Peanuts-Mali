@@ -1,6 +1,7 @@
 // Texture uploads from guest storage: tracked, filled, banded and sparse uploads, the parallel upload, zero rows and the same-bytes checks
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 static uint64_t g_rows_up;   // bytes of partial row re-uploads (upload_rows_tracked)
 int mem_any(const uint8_t *p, uint64_t n) { uint64_t i = 0, v; for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); if (v) return 1; } for (; i < n; i++) if (p[i]) return 1; return 0; }
 uint64_t g_st_up[4], g_reup;
@@ -517,21 +518,32 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
             return;
         }
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
-            vka_span s; if (!vka_scratch(piece, 16, &s)) { free(part); return; }
+            VkDeviceSize bc_align = V.sb_align > 16 ? V.sb_align : 16;
+            vka_span s; if (!vka_scratch(piece, bc_fallback ? bc_align : 16, &s)) { free(part); return; }
             if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(s.ptr + y * pitch, src + y * stride, pitch); }
             else if (nvn_deswizzle(d, lv + im->base, ly, src, s.ptr, bc_fallback ? guest_pitch : pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }
             if (bc_fallback) {
                 uint64_t out_slice = (uint64_t)w * h * f->bpb;
                 if (out_slice > SIZE_MAX || out_slice * z > SIZE_MAX) { free(part); return; }
-                vka_span decoded; if (!vka_scratch((size_t)(out_slice * z), 16, &decoded)) { free(part); return; }
-                for (uint32_t zi = 0; zi < z; zi++) {
-                    const uint8_t *block_src = s.ptr + (size_t)zi * guest_pitch * gby;
-                    uint8_t *rgba = decoded.ptr + (size_t)zi * (size_t)out_slice;
-                    if (vka_bc_decode_alias(d->format, block_src, rgba, w, h,
-                        d->format == 0x4A || d->format == 0x4C)) {
-                        VRED_ONCE("BCn decode failed: texture serial %llu format %#x", (unsigned long long)t->serial, d->format);
-                        free(part); return;
+                vka_span decoded; if (!vka_scratch((size_t)(out_slice * z), bc_align, &decoded)) { free(part); return; }
+                // Compute decode is preferred on Mali when push descriptors and the destination format are supported.
+                // It is runtime-gated; any unavailable pipeline/feature falls back to the validated CPU decoder.
+                int gpu_decoded = VKA_ENV("DM_VK_BC_GPU", 1) &&
+                    vka_bc_gpu_supported(d->format) &&
+                    vka_bc_gpu_dispatch(cb, d->format, s.buf, s.off, piece,
+                        decoded.buf, decoded.off, out_slice * z, w, h, z, gbx, gby);
+                if (!gpu_decoded) {
+                    for (uint32_t zi = 0; zi < z; zi++) {
+                        const uint8_t *block_src = s.ptr + (size_t)zi * guest_pitch * gby;
+                        uint8_t *rgba = decoded.ptr + (size_t)zi * (size_t)out_slice;
+                        if (vka_bc_decode_alias(d->format, block_src, rgba, w, h,
+                            d->format == 0x4A || d->format == 0x4C)) {
+                            VRED_ONCE("BCn decode failed: texture serial %llu format %#x", (unsigned long long)t->serial, d->format);
+                            free(part); return;
+                        }
                     }
+                }
+                for (uint32_t zi = 0; zi < z; zi++) {
                     VkBufferImageCopy c = {decoded.off + (VkDeviceSize)zi * out_slice, 0, 0,
                         {im->aspect, lv, ly, 1}, {0, 0, (int32_t)zi}, {w, h, 1}};
                     vk.vkCmdCopyBufferToImage(cb, decoded.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
