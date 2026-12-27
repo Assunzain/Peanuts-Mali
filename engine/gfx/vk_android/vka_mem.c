@@ -816,6 +816,8 @@ static void unplace(const seg_t *sp) {
     if (s.mali_mapped) {
         uint64_t fence = vka_fence_last();
         int waited = vka_wait_done(fence, vka_hang_ns()) && !vka_hung();
+        vka_mali_sync_invalidate_range((uint64_t)s.lo, (uint64_t)n);
+        vka_mali_auth_clear_range((uint64_t)s.lo, (uint64_t)n);
         seg_free(&s, waited, fence);
         return;
     }
