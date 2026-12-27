@@ -298,6 +298,7 @@ void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size);
 void vka_mali_auth_clear_range(uint64_t addr, uint64_t size);
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size);
+int vka_mali_auth_pending(uint64_t addr, uint64_t size);
 // pair generation (placed segments + NVN virtual-pool mappings) for gmem_map, vertex rebind cache, and instanced runs
 typedef struct { uint64_t seg, sparse; } vka_gmem_gen_t;
 static inline int vka_gmem_gen_eq(vka_gmem_gen_t a, vka_gmem_gen_t b) { return a.seg == b.seg && a.sparse == b.sparse; }
