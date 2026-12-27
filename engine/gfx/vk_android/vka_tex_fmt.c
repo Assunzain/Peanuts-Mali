@@ -1,5 +1,6 @@
 // NVN texture formats as Vulkan formats, their feature cache and the learned view formats (the texture cache's: vka_tex.c)
 #include "vka_tex_int.h"
+#include "vka_bc_dec.h"
 
 // ---------- Formats ----------
 typedef struct { VkFormat vk; uint8_t kind, srgb; } fmt_ent;
@@ -76,7 +77,21 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
-    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
+    int native_ok = e.vk != VK_FORMAT_UNDEFINED && bpb &&
+        (feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT));
+    // Mali devices without native BCn sampling use a decoded, uncompressed image.
+    // Keep guest block geometry in nvn_deswizzle/upload; vka_fmt describes the Vulkan destination.
+    if (!native_ok && vka_bc_is_bcn(nf)) {
+        int out_bpp = vka_bc_dst_bpp(nf);
+        VkFormat decoded = out_bpp == 8 ? VK_FORMAT_R16G16B16A16_SFLOAT :
+            (e.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM);
+        if (out_bpp && (feats(decoded) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
+            *o = (vka_fmt){decoded, decoded, 0, 0, (uint8_t)out_bpp, 1, 1};
+            VLOG("BCn fallback: NVN format %#x decoded to VkFormat %d", nf, decoded);
+            return 1;
+        }
+    }
+    if (!native_ok) {
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
         if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan format on this device (VkFormat %d)", nf, e.vk);
         return 0;
