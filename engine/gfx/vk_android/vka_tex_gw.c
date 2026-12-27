@@ -114,7 +114,8 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
     (void)read_only; /* The current target has no persistent read-only interval cache. */
     if (!size || size > UINT64_MAX - addr) return;
     uint64_t end = addr + size, done = vka_done();
-    gw_sync_span *spans = NULL; size_t n = 0, cap = 0;
+    gw_sync_span *spans = malloc(16 * sizeof *spans); size_t n = 0, cap = spans ? 16 : 0; int oom = !spans;
+    if (oom) return;
     pthread_mutex_lock(&g_tmu);
     for (int i = 0; i < g_ngw; i++) {
         const gw_t *w = &g_gw[i];
@@ -122,7 +123,7 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
         if (n == cap) {
             size_t nc = cap ? cap * 2 : 16;
             gw_sync_span *p = realloc(spans, nc * sizeof *p);
-            if (!p) { free(spans); spans = NULL; n = 0; cap = 0; break; }
+            if (!p) { oom = 1; break; }
             spans = p; cap = nc;
         }
         uint64_t lo = w->lo > addr ? w->lo : addr;
@@ -130,10 +131,7 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
         spans[n++] = (gw_sync_span){lo, hi};
     }
     pthread_mutex_unlock(&g_tmu);
-    if (!spans && cap == 0) {
-        /* Allocation failure: fail closed rather than overwrite a pending GPU write. */
-        return;
-    }
+    if (oom) { free(spans); return; }
     if (n > 1) qsort(spans, n, sizeof *spans, gw_sync_span_cmp);
     uint64_t cur = addr;
     for (size_t i = 0; i < n && cur < end; i++) {
