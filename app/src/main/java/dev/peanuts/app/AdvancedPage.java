@@ -148,7 +148,7 @@ final class AdvancedPage {
         box.addView(t, Ui.fill());
         if (!r.tryIf.isEmpty()) box.addView(Ui.small(a, "Try this if " + r.tryIf + "."), Ui.fill());
         box.addView(Ui.small(a, "Auto: " + r.deflt + (glob != null ? ". Settings: " + r.optionLabel(glob) + "." : ".")), Ui.fill());
-        if (r.experimental() && !r.warn.isEmpty()) {
+        if (!r.warn.isEmpty()) {
             TextView w = Ui.small(a, r.warn);
             w.setTextColor(Ui.col(a, R.color.pn_danger));
             box.addView(w, Ui.fill());
