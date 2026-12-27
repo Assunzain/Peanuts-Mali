@@ -297,6 +297,7 @@ int vka_tex_gw_pending_fence(uint64_t addr, uint64_t size, uint64_t since_seq, i
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size);
+void vka_mali_auth_mark_gpu_fence(uint64_t addr, uint64_t size, uint64_t fence);
 void vka_mali_auth_clear_range(uint64_t addr, uint64_t size);
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size);
 int vka_mali_auth_pending(uint64_t addr, uint64_t size);
