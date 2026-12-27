@@ -121,47 +121,4 @@ static inline unsigned vkrs_spv_scan(const uint32_t *w, size_t nw, uint32_t bind
     free(id);
     return out;
 }
-// Adaptive DRS decision logic. This is deliberately separate from the Vulkan image
-// manager: a new factor is only a request. The renderer must apply it at a safe
-// frame boundary after all images, descriptors and shader scale data can agree.
-enum { VKRS_DRS_MIN_Q = 2, VKRS_DRS_MAX_Q = 4 };
-typedef struct {
-    uint32_t q, min_q, max_q;
-    uint16_t over, under, cooldown;
-} vkrs_drs;
-static inline uint32_t vkrs_drs_clamp(uint32_t q, uint32_t lo, uint32_t hi) {
-    return q < lo ? lo : q > hi ? hi : q;
-}
-static inline void vkrs_drs_init(vkrs_drs *d, uint32_t initial_q, uint32_t min_q, uint32_t max_q) {
-    if (!d) return;
-    min_q = vkrs_drs_clamp(min_q, VKRS_DRS_MIN_Q, VKRS_DRS_MAX_Q);
-    max_q = vkrs_drs_clamp(max_q, min_q, VKRS_DRS_MAX_Q);
-    d->min_q = min_q; d->max_q = max_q;
-    d->q = vkrs_drs_clamp(initial_q, min_q, max_q);
-    d->over = d->under = d->cooldown = 0;
-}
-// Returns 1 only when a different factor is recommended. Invalid/incomplete GPU
-// timings never influence the decision. 12 overloaded samples lower one step;
-// 90 comfortably-under-budget samples raise one step. A cooldown prevents oscillation.
-static inline int vkrs_drs_update(vkrs_drs *d, double gpu_ms, double target_ms) {
-    if (!d || !(gpu_ms > 0.0 && gpu_ms < 1000.0) || !(target_ms > 0.0 && target_ms < 1000.0)) return 0;
-    if (d->cooldown) { d->cooldown--; d->over = d->under = 0; return 0; }
-    if (gpu_ms > target_ms * 1.08) {
-        d->under = 0;
-        if (d->over < 12) d->over++;
-        if (d->over >= 12 && d->q > d->min_q) {
-            d->q--; d->over = d->under = 0; d->cooldown = 30; return 1;
-        }
-    } else if (gpu_ms < target_ms * 0.78) {
-        d->over = 0;
-        if (d->under < 90) d->under++;
-        if (d->under >= 90 && d->q < d->max_q) {
-            d->q++; d->over = d->under = 0; d->cooldown = 30; return 1;
-        }
-    } else {
-        d->over = d->under = 0;
-    }
-    return 0;
-}
-
 #endif
