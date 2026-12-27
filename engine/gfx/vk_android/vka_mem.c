@@ -1385,6 +1385,39 @@ void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
     if (cur < end) mali_sync_dir(cur, end - cur, 1);
     free(auth);
 }
+typedef struct { uint64_t addr, size, stamp; const void *span; } mali_ro_cache_ent;
+static pthread_mutex_t g_mali_ro_mu = PTHREAD_MUTEX_INITIALIZER;
+static mali_ro_cache_ent g_mali_ro_cache[512];
+static unsigned g_mali_ro_next;
+void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || size > SIZE_MAX) return;
+    const void *span = nvn_dirty_span((const void *)(uintptr_t)addr, (size_t)size);
+    uint64_t stamp = 0; int hit = 0;
+    if (span) {
+        pthread_mutex_lock(&g_mali_ro_mu);
+        for (unsigned i = 0; i < 512; i++) {
+            mali_ro_cache_ent *e = &g_mali_ro_cache[i];
+            if (e->span == span && e->addr == addr && e->size == size) {
+                stamp = e->stamp;
+                hit = !nvn_dirty_since_span(span, (const void *)(uintptr_t)addr, (size_t)size, stamp);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&g_mali_ro_mu);
+        if (hit) return;
+    }
+    /* Serialize a changed host upload after earlier GPU readers of this allocation. */
+    uint64_t fence = vka_fence_last();
+    if (!vka_wait_done(fence, vka_hang_ns()) || vka_hung()) return;
+    if (span) stamp = nvn_dirty_now();
+    vka_mali_sync_to_gpu_preserve_auth(addr, size);
+    if (span) {
+        nvn_dirty_protect((const void *)(uintptr_t)addr, (size_t)size);
+        pthread_mutex_lock(&g_mali_ro_mu);
+        g_mali_ro_cache[g_mali_ro_next++ & 511] = (mali_ro_cache_ent){addr, size, stamp, span};
+        pthread_mutex_unlock(&g_mali_ro_mu);
+    }
+}
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
     mali_sync_dir(addr, size, 0);
