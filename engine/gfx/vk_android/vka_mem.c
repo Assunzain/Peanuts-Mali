@@ -1532,6 +1532,7 @@ int vka_mali_auth_pending(uint64_t addr, uint64_t size) {
     if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 1;
     uint64_t done = vka_done();
     mali_auth_range spans[16]; int ns = mali_auth_resolve_spans(addr, size, spans);
+    if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 1;
     pthread_mutex_lock(&g_mali_auth_mu);
     int pending = 0;
     for (int j = 0; j < ns && !pending; j++)
