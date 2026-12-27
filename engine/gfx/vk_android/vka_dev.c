@@ -310,7 +310,6 @@ static int init_once(void) {
     VkPhysicalDeviceAttachmentFeedbackLoopDynamicStateFeaturesEXT ffbd = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ATTACHMENT_FEEDBACK_LOOP_DYNAMIC_STATE_FEATURES_EXT};
     VkPhysicalDeviceImageCompressionControlFeaturesEXT ficc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_COMPRESSION_CONTROL_FEATURES_EXT};   // raw views without UBWC
     VkPhysicalDeviceConditionalRenderingFeaturesEXT fcr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT};   // DM_VK_RC_GPU (vka_exec.c)
-    VkPhysicalDeviceASTCDecodeFeaturesEXT fastc = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ASTC_DECODE_FEATURES_EXT};   // ASTC UNORM8 decode mode
     void *chain = placed ? &fmp : NULL;
 #define LINK(on, st) if (on) { (st).pNext = chain; chain = &(st); }
     struct { VkStructureType sType; void *pNext; VkBool32 queuePerfHint; } fph = {(VkStructureType)1000302001};   // VkPhysicalDeviceQueuePerfHintFeaturesQCOM (not in the NDK's headers yet)
@@ -320,15 +319,14 @@ static int init_once(void) {
     LINK(x_fbl, ffbl) LINK(x_fbl, ffbd)   // feedback loops (vka_draw.c)
     LINK(x_icc, ficc)   // raw views without UBWC (vka_tex.c)
     LINK(x_cr, fcr)   // DM_VK_RC_GPU (vka_exec.c)
-    LINK(x_astc_dm, fastc)   // ASTC decode mode (only if the feature is supported)
 #undef LINK
     VkPhysicalDeviceVulkan13Features f13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES, .pNext = chain};
     VkPhysicalDeviceVulkan12Features f12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, .pNext = &f13};
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
-    // The extension alone is insufficient: ASTC decode mode must be advertised as a device feature and enabled in the device-create chain.
-    x_astc_dm = x_astc_dm && fastc.decodeMode;
+    // VK_FORMAT_R8G8B8A8_UNORM decode mode needs the extension, but not decodeModeSharedExponent
+    // (that optional feature is only required for VK_FORMAT_E5B9G9R9_UFLOAT_PACK32).
     if (x_astc_dm) dext[ndext++] = VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
     f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
