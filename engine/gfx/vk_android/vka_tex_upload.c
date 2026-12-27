@@ -105,7 +105,7 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
 // a buffer texture's rows (img_create_) the same way: one row of pitch bytes each, through tbuf_rows_copy (its last row ends at the storage's end)
 int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER;   // tbuf (see above)
-    if (!(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
+    if (f->bc_dec || !(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
     uint32_t bx = (im->w + f->bw - 1) / f->bw, by = (im->h + f->bh - 1) / f->bh; size_t pitch = (size_t)bx * f->bpb, st = tbuf ? pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, pitch);
     if (st < pitch) return 0;
     uint32_t r0 = (uint32_t)(lo / st), r1 = (uint32_t)((hi + st - 1) / st); if (r1 > by) r1 = by;
@@ -127,7 +127,7 @@ int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t 
 // texture again. 0 = not such a texture, or content the GPU has pending writes over (the caller uploads all of it)
 int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, uint64_t old) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
-    if (!VKA_ENV("DM_VK_BANDS", 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER /* tbuf */ || im->depth > 1 ||
+    if (f->bc_dec || !VKA_ENV("DM_VK_BANDS", 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER /* tbuf */ || im->depth > 1 ||
         (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || im->L.size < (1u << 20)) return 0;
     uint64_t seen; uint8_t *c = gw_content(t->mem, t->L.size, &seen);
     if (c) { free(c); return 0; }
@@ -479,7 +479,66 @@ void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hol
     uint64_t t0 = now_ns(), nb = 0; upload_(im, t, cb, &nb);
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed); atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
 }
+static int upload_bc_fallback(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
+    const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
+    if (!f->bc_dec) return 0;
+    if (im->vpool) {
+        VRED_ONCE("BC fallback texture serial %llu is in a sparse virtual pool; CPU decode upload is not available for sparse pages", (unsigned long long)t->serial);
+        *nbytes = 0; return 1;
+    }
+    int src_bw = 0, src_bh = 0, src_bpb = nvn_fmt_bpb(d->format, &src_bw, &src_bh);
+    if (src_bpb <= 0 || src_bw != 4 || src_bh != 4 || !f->dec_bpp) {
+        VRED_ONCE("BC fallback texture serial %llu format %#x has unsupported source block geometry (%d bytes, %ux%u)",
+                  (unsigned long long)t->serial, d->format, src_bpb, src_bw, src_bh);
+        *nbytes = 0; return 1;
+    }
+    int linear = im->is_video || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET));
+    int is3d = d->target == NVN_TEXTURE_TARGET_3D;
+    uint64_t bytes = 0;
+    for (uint32_t lv = 0; lv < (linear ? 1u : im->levels); lv++) {
+        uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1;
+        uint32_t z = is3d ? (im->depth >> lv ? im->depth >> lv : 1) : 1;
+        uint32_t bx = (w + 3u) / 4u, by = (h + 3u) / 4u;
+        size_t src_pitch = (size_t)bx * (size_t)src_bpb;
+        if (by && src_pitch > SIZE_MAX / by / z) { VRED_ONCE("BC fallback texture serial %llu source size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
+        size_t src_size = src_pitch * by * z;
+        size_t dst_slice = (size_t)w * h * f->dec_bpp;
+        if (z && dst_slice > SIZE_MAX / z) { VRED_ONCE("BC fallback texture serial %llu decoded size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
+        size_t dst_size = dst_slice * z;
+        size_t stride = !linear ? src_pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, src_pitch);
+        if (stride < src_pitch) { VRED_ONCE("BC fallback texture serial %llu has invalid linear stride %zu (row %zu)", (unsigned long long)t->serial, stride, src_pitch); *nbytes = bytes; return 1; }
+        vka_span compressed_span, decoded_span;
+        if (!vka_scratch(src_size, 16, &compressed_span) || !vka_scratch(dst_size, 16, &decoded_span)) {
+            VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
+            *nbytes = bytes; return 1;
+        }
+        for (uint32_t ly = 0; ly < (linear ? 1u : im->layers); ly++) {
+            if (linear) {
+                for (uint32_t y = 0; y < by; y++)
+                    memcpy(compressed_span.ptr + (size_t)y * src_pitch, t->mem + (size_t)y * stride, src_pitch);
+            } else if (nvn_deswizzle(d, lv + im->base, ly, t->mem, compressed_span.ptr, src_pitch)) {
+                VRED_ONCE("BC fallback texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
+                *nbytes = bytes; return 1;
+            }
+            for (uint32_t zz = 0; zz < z; zz++) {
+                const uint8_t *src_slice = compressed_span.ptr + (size_t)zz * src_pitch * by;
+                uint8_t *dst_slice_ptr = decoded_span.ptr + (size_t)zz * dst_slice;
+                vka_bc_decode_rows(f->bc_dec, src_slice, src_pitch, dst_slice_ptr, w, h, 0, by);
+            }
+            VkBufferImageCopy copy = {decoded_span.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
+            vk.vkCmdCopyBufferToImage(cb, decoded_span.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+            bytes += dst_size;
+            if (!(cb = vka_up_point(cb))) { *nbytes = bytes; return 1; }
+        }
+    }
+    *nbytes = bytes;
+    static _Atomic int logged;
+    if (!atomic_exchange(&logged, 1))
+        VLOG("BC CPU fallback: decoded NVN BC texture to Vulkan uncompressed image (DM_VK_BC_DECODE=0 disables fallback)");
+    return 1;
+}
 static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
+    if (upload_bc_fallback(im, t, cb, nbytes)) return;
     if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) { uint64_t nb = 0; tbuf_rows_copy(im, t, cb, 0, im->h, &nb); *nbytes = nb; return; }   // a buffer texture: its rows (img_create_)
     if (!im->vpool && upload_mt(im, t, cb, nbytes)) return;   // (a sparse pool's storage is read through its page table below, never at its address)
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
