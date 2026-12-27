@@ -511,7 +511,7 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
         size_t guest_piece = guest_pitch * gby * z;
         if (bc_fallback) piece = guest_piece;
         size_t stride = !linear ? (bc_fallback ? guest_pitch : pitch) : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, pitch);
-        if (stride < pitch) {
+        if (stride < (bc_fallback ? guest_pitch : pitch)) {
             VRED_ONCE("texture serial %llu: linear upload stride %zu is smaller than row size %zu", (unsigned long long)t->serial, stride, pitch);
             free(part);
             return;
