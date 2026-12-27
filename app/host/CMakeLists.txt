@@ -9,6 +9,10 @@
 cmake_minimum_required(VERSION 3.22)
 project(nxhost C ASM)
 
+# The Vulkan texture fallback includes a C++ BCn decoder even when ZeroFG is disabled.
+# Enable CXX at project scope so NX_ZEROFG=OFF remains a valid build configuration.
+enable_language(CXX)
+
 if(NOT ANDROID OR NOT CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
   message(FATAL_ERROR "libnxhost is built for Android arm64-v8a only: use the NDK toolchain file with -DANDROID_ABI=arm64-v8a")
 endif()
