@@ -83,8 +83,10 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     // Keep guest block geometry in nvn_deswizzle/upload; vka_fmt describes the Vulkan destination.
     if (!native_ok && vka_bc_is_bcn(nf)) {
         int out_bpp = vka_bc_dst_bpp(nf);
+        int snorm = nf == 0x4A || nf == 0x4C;
         VkFormat decoded = out_bpp == 8 ? VK_FORMAT_R16G16B16A16_SFLOAT :
-            (e.srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM);
+            e.srgb ? VK_FORMAT_R8G8B8A8_SRGB :
+            snorm ? VK_FORMAT_R8G8B8A8_SNORM : VK_FORMAT_R8G8B8A8_UNORM;
         if (out_bpp && (feats(decoded) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
             *o = (vka_fmt){decoded, decoded, 0, 0, (uint8_t)out_bpp, 1, 1};
             VLOG("BCn fallback: NVN format %#x decoded to VkFormat %d", nf, decoded);
