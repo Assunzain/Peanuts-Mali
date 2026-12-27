@@ -155,13 +155,13 @@ public final class SocAutoTune {
 
     private static Tier classifyMali(String socKey, String g) {
         if (socKey.equals("MT6991") || socKey.equals("MT6989") || socKey.equals("MT6985") || socKey.equals("MT6983")
-                || socKey.equals("MT6899") || socKey.equals("MT6897") || socKey.equals("MT6896") || socKey.equals("MT6878")
+                || socKey.equals("MT6899") || socKey.equals("MT6897") || socKey.equals("MT6896")
                 || socKey.equals("ZUMA") || socKey.equals("ZUMAPRO")
                 || g.contains("IMMORTALIS") || g.contains("G720") || g.contains("G715") || g.contains("G710") || g.contains("G615")) {
             return Tier.MALI_HIGH;
         }
         if (socKey.equals("MT6895") || socKey.equals("MT6893") || socKey.equals("MT6891") || socKey.equals("MT6886")
-                || socKey.equals("MT6877") || socKey.equals("S5E8835") || socKey.equals("S5E8825")
+                || socKey.equals("MT6878") || socKey.equals("MT6877") || socKey.equals("S5E8835") || socKey.equals("S5E8825")
                 || socKey.equals("GS201")
                 || g.contains("G610") || g.contains("G68") || g.contains("G78") || g.contains("G77")) {
             return Tier.MALI_MID;
