@@ -100,7 +100,7 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
                 VLOG("BC formats lack native sampled+transfer-dst support: CPU decode fallback enabled (DM_VK_BC_DECODE=0 disables it)");
         }
     }
-    VkFormatFeatureFlags available = feats(e.vk);
+    VkFormatFeatureFlags available = e.vk == VK_FORMAT_UNDEFINED ? 0 : feats(e.vk);
     VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
     int format_ok = bc_dec ? ((available & required) == required) : ((available & required) != 0);
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !format_ok) {
