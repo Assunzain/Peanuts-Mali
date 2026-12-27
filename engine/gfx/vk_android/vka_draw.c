@@ -2043,6 +2043,59 @@ static void set_no_nulls(void) {
         }
     }
 }
+// Serialize ordinary descriptor writes into the encoder queue. Descriptor-set allocation stays on replay:
+// its handle is needed immediately; the following bind is already ordered in the same encoder ring.
+typedef struct { uint32_t n; size_t data_off; } enc_desc_update;
+static void enc_desc_update_run(const void *arg) {
+    const uint8_t *b = arg; const enc_desc_update *h = (const enc_desc_update *)b;
+    const VkWriteDescriptorSet *src = (const VkWriteDescriptorSet *)(b + sizeof *h);
+    const size_t *off = (const size_t *)(src + h->n);
+    const uint8_t *data = b + h->data_off;
+    VkWriteDescriptorSet *w = malloc((size_t)h->n * sizeof *w);
+    if (!w) { VRED_ONCE("descriptor encoder update: out of memory"); return; }
+    memcpy(w, src, (size_t)h->n * sizeof *w);
+    for (uint32_t i = 0; i < h->n; i++) if (off[i]) {
+        const void *p = data + off[i];
+        if (is_img(w[i].descriptorType)) w[i].pImageInfo = p;
+        else if (is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
+        else w[i].pBufferInfo = p;
+    }
+    vk.vkUpdateDescriptorSets(V.dev, h->n, w, 0, NULL);
+    free(w);
+}
+static int sets_update_encoder(uint32_t n, const VkWriteDescriptorSet *w) {
+    if (!n || !vka_enc_on()) return 0;
+    size_t head = sizeof(enc_desc_update) + (size_t)n * sizeof *w + (size_t)n * sizeof(size_t);
+    head = (head + 7) & ~(size_t)7;
+    size_t total = head;
+    for (uint32_t i = 0; i < n; i++) {
+        if (w[i].pNext) return 0; // chained descriptor payloads retain the synchronous path
+        size_t bytes = (size_t)w[i].descriptorCount * (is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
+                       is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
+        const void *p = is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
+                        is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
+        if (bytes && !p) return 0;
+        total += (bytes + 7) & ~(size_t)7;
+    }
+    uint8_t *buf = calloc(1, total);
+    if (!buf) return 0;
+    enc_desc_update *h = (enc_desc_update *)buf; h->n = n; h->data_off = head;
+    VkWriteDescriptorSet *ww = (VkWriteDescriptorSet *)(buf + sizeof *h);
+    size_t *off = (size_t *)(ww + n);
+    memcpy(ww, w, (size_t)n * sizeof *w);
+    size_t at = head;
+    for (uint32_t i = 0; i < n; i++) {
+        size_t bytes = (size_t)w[i].descriptorCount * (is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
+                       is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
+        const void *p = is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
+                        is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
+        if (bytes) { off[i] = at - head; memcpy(buf + at, p, bytes); at += (bytes + 7) & ~(size_t)7; }
+        ww[i].pImageInfo = NULL; ww[i].pBufferInfo = NULL; ww[i].pTexelBufferView = NULL;
+    }
+    int queued = vka_enc_call(enc_desc_update_run, buf, total);
+    free(buf);
+    return queued;
+}
 // The writes of g_w bound: pushed (only what changed since the last push) or as a set, and the texture pool set
 static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool) {
     uint64_t t2_ = g_prof ? cntvct() : 0;
@@ -2054,7 +2107,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
         VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
         for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
         set_no_nulls();
-        if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
+        if (g_w.n && !sets_update_encoder(g_w.n, g_w.w)) { vka_enc_sync(); vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL); }
         vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 0, 1, &set, 0, NULL);
     }
     if (g_prof) g_ps[2] += cntvct() - t2_;
