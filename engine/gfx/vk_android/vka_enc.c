@@ -45,6 +45,7 @@ enum { RING_ROOM = 4096 };
 static uint8_t *g_ring;
 static _Atomic uint64_t g_head, g_tail;   // bytes made / taken (positions mod RING)
 static uint64_t g_ph;                      // the producer's head (published at each call's end)
+static uint64_t g_tail_seen;                // producer-local conservative tail; refreshed only when ring space is tight
 static _Atomic int g_csleep, g_pwait;      // the consumer sleeps on g_cseq; the producer waits on g_pseq
 static _Atomic uint32_t g_cseq, g_pseq;
 static _Atomic uint64_t g_pwant;          // the tail the producer waits for
@@ -104,16 +105,29 @@ static inline void publish(void) {
     atomic_thread_fence(memory_order_seq_cst);   // the head before the encoder's sleep flag is read
     if (atomic_load(&g_csleep) && atomic_exchange(&g_csleep, 0)) { atomic_fetch_add(&g_cseq, 1); fwake(&g_cseq); }   // one wake a sleep (clearing a flag of the encoder's next sleep is safe: it read the sequence before setting it, and the bump follows)
 }
+// Refresh the producer's cached tail only when the requested end could exceed the ring.
+// A stale tail is always behind the consumer, so it can cause an early wait but never overwrite
+// an unread record. This removes an acquire-load of the shared cache line from every Vulkan call.
+static inline void ring_room(uint64_t end) {
+    if (end - g_tail_seen <= RING) return;
+    uint64_t t = atomic_load_explicit(&g_tail, memory_order_acquire);
+    if (t > g_tail_seen) g_tail_seen = t;
+    if (end - g_tail_seen > RING) {
+        wait_tail(end - RING);
+        t = atomic_load_explicit(&g_tail, memory_order_acquire);
+        if (t > g_tail_seen) g_tail_seen = t;
+    }
+}
 // Room for a record of n bytes (8-byte multiple), contiguous in the ring
 static void *rec_alloc(uint32_t id, size_t n) {
     uint64_t pos = g_ph % RING;
     if (pos + n > RING) {   // a wrap record fills the rest of the ring
         uint64_t rest = RING - pos;
-        if (g_ph + rest - atomic_load_explicit(&g_tail, memory_order_acquire) > RING) wait_tail(g_ph + rest - RING);
+        ring_room(g_ph + rest);
         ((hdr *)(g_ring + pos))->id = E_WRAP; ((hdr *)(g_ring + pos))->size = (uint32_t)rest;
         g_ph += rest; pos = 0;
     }
-    if (g_ph + n - atomic_load_explicit(&g_tail, memory_order_acquire) > RING) wait_tail(g_ph + n - RING);
+    ring_room(g_ph + n);
     hdr *h = (hdr *)(g_ring + pos); h->id = id; h->size = (uint32_t)n;
     return h;
 }
@@ -520,6 +534,7 @@ void vka_enc_sync(void) {
 // The replay thread starts recording cb (after vkBeginCommandBuffer): its calls go through the ring when DM_VK_ENC is on
 void vka_enc_start(VkCommandBuffer cb) {
     vka_enc_sync();
+    g_tail_seen = atomic_load_explicit(&g_tail, memory_order_acquire);
     extern int vka_gp_active;
     if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
     int mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
