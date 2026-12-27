@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Build;
 import android.widget.Toast;
+import dev.peanuts.ui.Toasts;
 
 import java.io.File;
 import java.io.IOException;
@@ -85,6 +86,6 @@ public final class MaliDiag {
         String txt = buildReport(a);
         ClipboardManager cm = (ClipboardManager) a.getSystemService(Context.CLIPBOARD_SERVICE);
         if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Peanuts Mali Diagnostics", txt));
-        Toast.makeText(a, "Mali diagnostics copied to clipboard", Toast.LENGTH_SHORT).show();
+        Toasts.makeText(a, "Mali diagnostics copied to clipboard", Toast.LENGTH_SHORT).show();
     }
 }
