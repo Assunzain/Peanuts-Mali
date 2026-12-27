@@ -67,7 +67,8 @@ public final class MaliProfiles {
     private static boolean validRemoteValue(String key, String value, boolean perTitle) {
         if (!supportedPeanutsSwitch(key) || value.isEmpty()) return false;
         if ("DM_VK_ASTC_UNORM8".equals(key)) return perTitle && ("0".equals(value) || "1".equals(value));
-        if ("PN_AUDIO_FOLLOW".equals(key) || "DM_MEM_FILEBACK".equals(key)) return "0".equals(value) || "1".equals(value);
+        if ("PN_AUDIO_FOLLOW".equals(key) || "DM_MEM_FILEBACK".equals(key)
+                || "DM_THERMAL_CAP".equals(key)) return "0".equals(value) || "1".equals(value);
         if ("DM_MEM_FILEBACK_KINDS".equals(key)) {
             for (String part : value.split(",", -1))
                 if (!"shader".equals(part.trim()) && !"texture".equals(part.trim())) return false;
@@ -79,7 +80,7 @@ public final class MaliProfiles {
             if ("DM_MEM_FILEBACK_RAM_GB".equals(key)) return n >= 1 && n <= 64;
             if ("DM_VK_TEX_MEMO_WAYS".equals(key)) return n >= 1 && n <= 4;
             if ("DM_VK_COMPILER_BG_CORES".equals(key)) return n >= 0 && n <= 8;
-            if ("DM_VK_THERMAL_BG_C".equals(key) || "DM_THERMAL_CAP".equals(key)) return n >= 30 && n <= 100;
+            if ("DM_VK_THERMAL_BG_C".equals(key)) return n >= 30 && n <= 100;
         } catch (NumberFormatException ignored) {
             return false;
         }
