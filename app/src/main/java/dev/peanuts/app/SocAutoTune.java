@@ -205,8 +205,24 @@ public final class SocAutoTune {
         }
 
         String id = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
-        // Mali-only tuning variables from Valhall are not part of Peanuts' native env contract.
-        // Keep this preset limited to supported memory, FPS and audio switches.
+
+        // Peanuts-native Mali controls verified in vka_perf.c, vka_pso.c and
+        // peanuts-docs/reference/env_switches.tsv. applyEnv() only appends these
+        // when the user/game environment has not already supplied the key.
+        // Texture memo is enabled by the native default; ways=4 selects its
+        // full set-associative lookup without changing the table's size.
+        lines.add("DM_VK_TEX_MEMO_WAYS=4");
+        // Keep background PSO/shader compilation off the prime CPU tier.
+        if (chip.tier == Tier.MALI_HIGH || chip.tier == Tier.MALI_MID) {
+            lines.add("DM_VK_COMPILER_BG_CORES=1");
+        } else {
+            lines.add("DM_VK_COMPILER_BG_CORES=2");
+        }
+        // Throttle background (not frame-critical) shader compilation at 72 C.
+        lines.add("DM_VK_THERMAL_BG_C=72");
+
+        // DM_VK_MALI_LOAD_DC and DM_VK_ADPF_CAP_PCT are intentionally not
+        // injected: neither has a matching implementation in this Peanuts tree.
 
         // Anti-OOM guard for 6-8 GB Mali devices on heavy titles or low free RAM
         boolean oomGuard = (chip.ramMb > 0 && chip.ramMb <= 6500)
