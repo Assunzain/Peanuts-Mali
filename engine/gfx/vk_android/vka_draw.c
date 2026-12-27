@@ -2045,6 +2045,14 @@ static void set_no_nulls(void) {
 }
 // Serialize ordinary descriptor writes into the encoder queue. Descriptor-set allocation stays on replay:
 // its handle is needed immediately; the following bind is already ordered in the same encoder ring.
+static int enc_desc_is_img(VkDescriptorType t) {
+    return t == VK_DESCRIPTOR_TYPE_SAMPLER || t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+           t == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || t == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+           t == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+}
+static int enc_desc_is_texel(VkDescriptorType t) {
+    return t == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || t == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+}
 typedef struct { uint32_t n; size_t data_off; } enc_desc_update;
 static void enc_desc_update_run(const void *arg) {
     const uint8_t *b = arg; const enc_desc_update *h = (const enc_desc_update *)b;
@@ -2056,8 +2064,8 @@ static void enc_desc_update_run(const void *arg) {
     memcpy(w, src, (size_t)h->n * sizeof *w);
     for (uint32_t i = 0; i < h->n; i++) if (off[i]) {
         const void *p = data + off[i];
-        if (is_img(w[i].descriptorType)) w[i].pImageInfo = p;
-        else if (is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
+        if (enc_desc_enc_desc_is_img(w[i].descriptorType)) w[i].pImageInfo = p;
+        else if (enc_desc_enc_desc_is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
         else w[i].pBufferInfo = p;
     }
     vk.vkUpdateDescriptorSets(V.dev, h->n, w, 0, NULL);
