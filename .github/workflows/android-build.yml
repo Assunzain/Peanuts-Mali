@@ -97,6 +97,7 @@ jobs:
           if-no-files-found: error
 
       - name: Upload APK ke GitHub Releases
+        if: github.ref != 'refs/heads/Optimasi'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
