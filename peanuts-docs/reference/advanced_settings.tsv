@@ -583,7 +583,7 @@ DM_VK_TEX_DYN	developer	Diagnostics			text		the proof, for every game	both
 DM_VK_TEX_FOLLOW	developer	Graphics			text		1: on for every game; 0 the profile keys alone	both						
 DM_VK_TEX_LINGER	developer	Graphics			text			both						
 DM_VK_TEX_LINGER_FRESH	developer	Graphics			text			both						
-DM_VK_TEX_MEMO	developer	Memory			text			both						
+DM_VK_TEX_MEMO	advanced	Graphics	Texture view memo	texture-view lookup overhead appears in profiling	toggle	Off=0;On=1	On (1)	both	Live setting. Reuses recently created texture views on the recording thread; disabling it falls back to direct view lookup.					
 DM_VK_TEX_PEEK	developer	Diagnostics			text			both						
 DM_VK_TEX_SOFT	advanced	Memory	Soft textures	the game runs out of memory; large textures lose their finest level and look a little softer	toggle	Off=0;On=1	The game's profile decides	game	Textures look slightly softer. Not measured on every game.				lmk-kill;killed;out of memory	
 DM_VK_TEX_SOFT_LEVELS	advanced	Memory	Soft texture levels	the game still runs out of memory with Soft textures on (more levels save more, textures get softer)	choice	1 level=1;2 levels=2;3 levels=3	1 level	game	Textures look softer with more levels.					
@@ -666,5 +666,4 @@ PN_SHADERWATCH	developer	Graphics			text		off	both
 DM_VK_COMPILER_BG_CORES	advanced	Performance	Compiler CPU affinity	shader compilation causes frame-time spikes	toggle	Off=0;On=1	0 (off)	both	Restart required. On uses non-prime CPU tiers for background shader/PSO workers; it does not boost game-thread priority.					
 DM_VK_THERMAL_BG_C	advanced	Performance	Thermal shader gate	background shader compilation heats the device or competes with gameplay	number	50..95 C|65,70,75,80,85	Off (0)	both	Restart required. At or above the selected temperature, background shader/PSO compilation is throttled; frame-critical compilation is not gated.					
 DM_VK_TEX_MEMO_WAYS	advanced	Graphics	Texture view memo associativity	texture-view lookup collisions appear in profiling	choice	1 way=1;2 ways=2;3 ways=3;4 ways=4	4 ways	both	Live setting. The memo remains enabled; this changes associativity within its fixed 8,192-entry table. Applies when DM_VK_TEX_MEMO=1.					
-DM_VK_ASTC_UNORM8	advanced	Graphics	ASTC UNORM8 decode	ASTC LDR textures are used and the Vulkan driver advertises ASTC decode mode	toggle	Off=0;On=1	Off	both	Experimental. Restart required; only ASTC 4x4 UNORM is affected. Do not enable if game textures may contain ASTC HDR blocks; requires VK_EXT_astc_decode_mode.
-DM_VK_TEX_MEMO	advanced	Graphics	Texture view memo	texture-view lookup overhead appears in profiling	toggle	Off=0;On=1	On (1)	both	Live setting. Reuses recently created texture views on the recording thread; disabling it falls back to direct view lookup.					
+DM_VK_ASTC_UNORM8	advanced	Graphics	ASTC UNORM8 decode	ASTC LDR textures are used and the Vulkan driver advertises ASTC decode mode	toggle	Off=0;On=1	Off	both	Experimental. Restart required; only ASTC 4x4 UNORM is affected. Do not enable if game textures may contain ASTC HDR blocks; requires VK_EXT_astc_decode_mode.					
