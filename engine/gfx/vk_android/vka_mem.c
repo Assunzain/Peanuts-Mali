@@ -1358,7 +1358,7 @@ static uint64_t mali_sync_phys(uint64_t addr, uint64_t size, int to_gpu) {
     return size;
 }
 static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
-    if (!V.mali_staging || !size) return;
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
     uint64_t cur = addr, rem = size;
     while (rem) {
         uint64_t done = mali_sync_phys(cur, rem, to_gpu);
@@ -1434,7 +1434,7 @@ static void mali_ro_cache_invalidate(uint64_t addr, uint64_t size) {
     pthread_mutex_unlock(&g_mali_ro_mu);
 }
 void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size || size > SIZE_MAX) return;
+    if (!V.mali_staging || !size || size > SIZE_MAX || size > UINT64_MAX - addr) return;
     const void *span = nvn_dirty_span((const void *)(uintptr_t)addr, (size_t)size);
     uint64_t stamp = 0; int hit = 0;
     if (span) {
