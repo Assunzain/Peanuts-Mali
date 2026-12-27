@@ -74,14 +74,39 @@ int vka_fmt_of(int nf, vka_fmt *o) {
 }
 static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
+    uint8_t bc_dec = VKA_BC_NONE, dec_bpp = 0;
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
-    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
+    // Some Vulkan drivers expose BC formats incompletely: sampling without transfer-destination support is not enough for this upload path.
+    if (nf >= 0x41 && nf <= 0x50 && bpb && (feats(e.vk) & (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) !=
+        (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT) && VKA_ENV("DM_VK_BC_DECODE", 1)) {
+        switch (nf) {
+        case 0x41: case 0x45: bc_dec = VKA_BC1_RGB; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case 0x42: case 0x46: bc_dec = VKA_BC1_RGBA; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case 0x43: case 0x47: bc_dec = VKA_BC2; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case 0x44: case 0x48: bc_dec = VKA_BC3; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case 0x49: bc_dec = VKA_BC4_UNORM; dec_bpp = 1; e.vk = VK_FORMAT_R8_UNORM; break;
+        case 0x4A: bc_dec = VKA_BC4_SNORM; dec_bpp = 1; e.vk = VK_FORMAT_R8_SNORM; break;
+        case 0x4B: bc_dec = VKA_BC5_UNORM; dec_bpp = 2; e.vk = VK_FORMAT_R8G8_UNORM; break;
+        case 0x4C: bc_dec = VKA_BC5_SNORM; dec_bpp = 2; e.vk = VK_FORMAT_R8G8_SNORM; break;
+        case 0x4D: case 0x4E: bc_dec = VKA_BC7; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case 0x4F: bc_dec = VKA_BC6H_SFLOAT; dec_bpp = 8; e.vk = VK_FORMAT_R16G16B16A16_SFLOAT; break;
+        case 0x50: bc_dec = VKA_BC6H_UFLOAT; dec_bpp = 8; e.vk = VK_FORMAT_R16G16B16A16_SFLOAT; break;
+        }
+        if (bc_dec) {
+            bw = bh = 1; bpb = dec_bpp;
+            static _Atomic int logged_bc;
+            if (!atomic_exchange(&logged_bc, 1))
+                VLOG("BC formats lack native sampled+transfer-dst support: CPU decode fallback enabled (DM_VK_BC_DECODE=0 disables it)");
+        }
+    }
+    VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || (feats(e.vk) & required) != required) {
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
-        if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan format on this device (VkFormat %d)", nf, e.vk);
+        if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan sampled/upload format on this device (VkFormat %d)", nf, e.vk);
         return 0;
     }
-    *o = (vka_fmt){e.vk, e.srgb ? srgb_twin(e.vk) : e.vk, e.kind, e.srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+    *o = (vka_fmt){e.vk, e.srgb ? srgb_twin(e.vk) : e.vk, e.kind, e.srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh, bc_dec, dec_bpp};
     return 1;
 }
 
