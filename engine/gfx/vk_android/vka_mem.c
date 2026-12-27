@@ -1438,7 +1438,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
         if (hit) return;
     }
     /* Serialize a changed host upload after earlier GPU readers of this allocation. */
-    uint64_t fence = vka_fence_last();
+    uint64_t fence = vka_fence_queued();
     if (!vka_wait_done(fence, vka_hang_ns()) || vka_hung()) return;
     if (span) stamp = nvn_dirty_now();
     vka_mali_sync_to_gpu_preserve_auth(addr, size);
