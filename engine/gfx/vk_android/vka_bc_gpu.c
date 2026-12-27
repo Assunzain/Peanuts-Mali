@@ -164,7 +164,7 @@ int vka_bc_gpu_dispatch(VkCommandBuffer cb, int nvn_format,
     int pipe_idx = -1;
     int vk_fmt = nvn_to_vk_bcn(nvn_format, &pipe_idx);
     if (!cb || !src_buf || !dst_buf || vk_fmt == VK_FORMAT_UNDEFINED || !width || !height || !depth) return 0;
-    uint32_t bpb = (nvn_format == 0x41 || nvn_format == 0x45 || nvn_format == 0x49 || nvn_format == 0x4A) ? 8u : 16u;
+    uint32_t bpb = (nvn_format == 0x41 || nvn_format == 0x42 || nvn_format == 0x45 || nvn_format == 0x46 || nvn_format == 0x49 || nvn_format == 0x4A) ? 8u : 16u;
     uint32_t out_bpp = (uint32_t)vka_bc_dst_bpp(nvn_format);
     uint64_t min_src = (uint64_t)row_blocks * slice_rows * depth * bpb;
     uint64_t min_dst = (uint64_t)width * height * depth * out_bpp;
