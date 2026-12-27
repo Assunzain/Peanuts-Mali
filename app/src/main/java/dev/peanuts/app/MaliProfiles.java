@@ -30,7 +30,7 @@ import javax.net.ssl.HttpsURLConnection;
 public final class MaliProfiles {
     private MaliProfiles() {}
 
-    static final String REMOTE_URL = "https://raw.githubusercontent.com/Assunzain/peanuts-native/mali/mali_profiles.json";
+    static final String REMOTE_URL = "https://raw.githubusercontent.com/Assunzain/peanuts-native/integration/valhall-optimizations/mali_profiles.json";
     private static final String CACHE_FILE = "mali_profiles_cache.json";
     private static final String PREF_FETCH_MS = "mali_profiles_fetch_ms";
     private static final long TTL_MS = 6L * 60L * 60L * 1000L;
