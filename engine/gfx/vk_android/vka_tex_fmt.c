@@ -77,9 +77,8 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
     uint8_t bc_dec = VKA_BC_NONE, dec_bpp = 0;
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
-    // Some Vulkan drivers expose BC formats incompletely: sampling without transfer-destination support is not enough for this upload path.
-    if (nf >= 0x41 && nf <= 0x50 && bpb && (feats(e.vk) & (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT)) !=
-        (VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT) && VKA_ENV("DM_VK_BC_DECODE", 1)) {
+    // BC fallback is needed when the device cannot sample the native block format.
+    if (nf >= 0x41 && nf <= 0x50 && bpb && !(feats(e.vk) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) && VKA_ENV("DM_VK_BC_DECODE", 1)) {
         switch (nf) {
         case 0x41: case 0x45: bc_dec = VKA_BC1_RGB; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
         case 0x42: case 0x46: bc_dec = VKA_BC1_RGBA; dec_bpp = 4; e.vk = VK_FORMAT_R8G8B8A8_UNORM; break;
@@ -100,10 +99,7 @@ static int fmt_of_slow(int nf, vka_fmt *o) {
                 VLOG("BC formats lack native sampled+transfer-dst support: CPU decode fallback enabled (DM_VK_BC_DECODE=0 disables it)");
         }
     }
-    VkFormatFeatureFlags available = e.vk == VK_FORMAT_UNDEFINED ? 0 : feats(e.vk);
-    VkFormatFeatureFlags required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
-    int format_ok = bc_dec ? ((available & required) == required) : ((available & required) != 0);
-    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !format_ok) {
+    if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
         if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan sampled/upload format on this device (VkFormat %d)", nf, e.vk);
         return 0;
