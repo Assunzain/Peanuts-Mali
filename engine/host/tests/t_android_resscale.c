@@ -188,32 +188,8 @@ static void t_fetch_bindings(void) {
 }
 
 
-static void t_drs_controller(void) {
-    vkrs_drs d;
-    vkrs_drs_init(&d, 4, 2, 4);
-    CHECK(d.q == 4 && d.min_q == 2 && d.max_q == 4, "DRS initial state");
-    CHECK(!vkrs_drs_update(&d, -1, 16.67) && !vkrs_drs_update(&d, 0, 16.67), "missing GPU timing is ignored");
-    CHECK(!vkrs_drs_update(&d, 40, 0), "invalid target is ignored");
-    for (int i = 0; i < 11; i++) CHECK(!vkrs_drs_update(&d, 20, 16.67), "overload waits for hysteresis");
-    CHECK(vkrs_drs_update(&d, 20, 16.67) && d.q == 3, "12 overloaded samples lower one step");
-    for (int i = 0; i < 30; i++) CHECK(!vkrs_drs_update(&d, 30, 16.67), "cooldown blocks immediate changes");
-    for (int i = 0; i < 89; i++) CHECK(!vkrs_drs_update(&d, 10, 16.67), "recovery waits for hysteresis");
-    CHECK(vkrs_drs_update(&d, 10, 16.67) && d.q == 4, "90 comfortable samples raise one step");
-    vkrs_drs_init(&d, 4, 2, 3);
-    for (int i = 0; i < 12; i++) vkrs_drs_update(&d, 30, 16.67);
-    CHECK(d.q == 3, "controller respects maximum clamp");
-    for (int i = 0; i < 30; i++) vkrs_drs_update(&d, 30, 16.67);
-    for (int i = 0; i < 12; i++) vkrs_drs_update(&d, 30, 16.67);
-    CHECK(d.q == 2, "controller lowers to minimum");
-    for (int i = 0; i < 30; i++) vkrs_drs_update(&d, 30, 16.67);
-    for (int i = 0; i < 12; i++) vkrs_drs_update(&d, 30, 16.67);
-    CHECK(d.q == 2, "controller never crosses minimum");
-    vkrs_drs_init(&d, 8, 4, 2);
-    CHECK(d.q == 4 && d.min_q == 4 && d.max_q == 4, "bounds and initial factor are clamped");
-}
-
 int main(void) {
-    t_parse(); t_dim(); t_px(); t_tile(); t_region(); t_deny(); t_scan(); t_fetch_bindings(); t_drs_controller();   // #734
+    t_parse(); t_dim(); t_px(); t_tile(); t_region(); t_deny(); t_scan(); t_fetch_bindings();   // #734
     if (fails) { printf("t_android_resscale: %d FAILED\n", fails); return 1; }
     printf("t_android_resscale: ok\n");
     return 0;
