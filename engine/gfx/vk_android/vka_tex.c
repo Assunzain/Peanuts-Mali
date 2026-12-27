@@ -1249,6 +1249,7 @@ void vka_tex_bc_sync_queue_full(vka_img *im) {
 }
 
 static int first_mode(const tex_t *t, const vka_fmt *f, int cpu, int rule_cpu) {
+    if (V.mali_staging && !vka_mali_auth_pending((uint64_t)(uintptr_t)t->mem, t->L.size)) vka_mali_auth_reconcile((uint64_t)(uintptr_t)t->mem, t->L.size);
     int samples = t->d.samples > 1 ? t->d.samples : 1, vpool = t->pool && pool_sparse(t->pool);
     uint64_t seen; uint8_t *c = samples == 1 && t->mem && !vpool ? gw_content(t->mem, t->L.size, &seen) : NULL;   // the content the mode's "holds data" checks look at
     g_tf_first = g_tf_empty = g_tf_rule = g_tf_rkey = 0;   // (texture follow: storage_mode sets them for this texture)
