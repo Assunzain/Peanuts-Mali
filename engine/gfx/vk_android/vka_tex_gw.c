@@ -103,6 +103,46 @@ static void gw_add(int kind, uint64_t dst, uint64_t n, uint64_t src, uint32_t va
     atomic_store_explicit(&g_gwseq_atom, g_gwseq, memory_order_release); atomic_store_explicit(&g_ngw_atom, g_ngw, memory_order_release);
     pthread_mutex_unlock(&g_tmu);
 }
+typedef struct { uint64_t lo, hi; } gw_sync_span;
+static int gw_sync_span_cmp(const void *a, const void *b) {
+    const gw_sync_span *x = a, *y = b;
+    return x->lo < y->lo ? -1 : x->lo > y->lo ? 1 : 0;
+}
+// Bring CPU-owned bytes into the shadow buffer without overwriting earlier GPU writes
+// recorded in this command stream. The GPU queue order will apply those writes first.
+void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
+    (void)read_only; /* The current target has no persistent read-only interval cache. */
+    if (!size || size > UINT64_MAX - addr) return;
+    uint64_t end = addr + size, done = vka_done();
+    gw_sync_span *spans = NULL; size_t n = 0, cap = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = 0; i < g_ngw; i++) {
+        const gw_t *w = &g_gw[i];
+        if ((w->fence && w->fence <= done) || w->hi <= addr || w->lo >= end) continue;
+        if (n == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            gw_sync_span *p = realloc(spans, nc * sizeof *p);
+            if (!p) { free(spans); spans = NULL; n = 0; cap = 0; break; }
+            spans = p; cap = nc;
+        }
+        uint64_t lo = w->lo > addr ? w->lo : addr;
+        uint64_t hi = w->hi < end ? w->hi : end;
+        spans[n++] = (gw_sync_span){lo, hi};
+    }
+    pthread_mutex_unlock(&g_tmu);
+    if (!spans && cap == 0) {
+        /* Allocation failure: fail closed rather than overwrite a pending GPU write. */
+        return;
+    }
+    if (n > 1) qsort(spans, n, sizeof *spans, gw_sync_span_cmp);
+    uint64_t cur = addr;
+    for (size_t i = 0; i < n && cur < end; i++) {
+        if (spans[i].lo > cur) vka_mali_sync_to_gpu_preserve_auth(cur, spans[i].lo - cur);
+        if (spans[i].hi > cur) cur = spans[i].hi;
+    }
+    if (cur < end) vka_mali_sync_to_gpu_preserve_auth(cur, end - cur);
+    free(spans);
+}
 void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n) { gw_add(GW_COPY, dst, n, src, 0, NULL); }
 void vka_tex_gw_fill(uint64_t dst, uint64_t n, uint32_t value) { gw_add(GW_FILL, dst, n, 0, value, NULL); }
 void vka_tex_gw_update(uint64_t dst, uint64_t n, const void *data) { gw_add(GW_UPDATE, dst, n, 0, 0, data); }
