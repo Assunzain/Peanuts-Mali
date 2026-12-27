@@ -8,6 +8,7 @@
 // vka_tex_gw.c (GPU writes into guest memory), vka_tex_upload.c (uploads), vka_tex_sync.c (guest storage and images both ways), vka_tex_desc.c (the descriptor
 // tables and per-draw lookups); what they share: vka_tex_int.h
 #include "vka_tex_int.h"
+#include "vka_bc_dec.h"
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -215,6 +216,10 @@ void unref_locked(vka_img *im) {
 }
 static int same_shape(const vka_img *a, const tex_t *t, const vka_fmt *f, int learn) {   // learn = 0: a diagnostic's question (vka_cap_shared), nothing learned or logged
     if (a->mem != t->mem || a->d.target != t->d.target || a->d.width != t->d.width || a->d.height != t->d.height || a->d.depth != t->d.depth || a->d.levels != t->d.levels || a->d.samples != t->d.samples) return 0;
+    // A decoded BCn image is not a byte-compatible alias of an ordinary RGBA image, even though both use the same Vulkan format.
+    int a_bc_decoded = vka_bc_is_bcn(a->d.format) && a->f.bw == 1;
+    int t_bc_decoded = vka_bc_is_bcn(t->d.format) && f->bw == 1;
+    if (a_bc_decoded != t_bc_decoded || (a_bc_decoded && a->d.format != t->d.format)) return 0;
     if (a->f.vk == f->vk) return 1;
     if (!(a->f.kind <= 2 && f->kind <= 2 && a->f.bpb == f->bpb && !compressed(&a->f) && !compressed(f))) return 0;
     int lv = img_lists(a, f->vk), lw = img_lists(a, f->view);
@@ -315,6 +320,11 @@ static uint32_t dense_floor(const nvn_texdesc *d, const nvn_texlayout *L, uint32
 // The image of texture t from level base: a sparse residency image when it is one (res_candidate). One that does not fit the sparse address space starts at a coarser level
 // (bfloor: its finer levels are left out, sampled from the coarser one; a platform limit, logged), down to where it is no candidate any more, then dense from there
 vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {
+    // Sparse pool uploads currently gather compressed guest blocks directly; do not route a decoded BCn image through that incompatible path.
+    if (vka_bc_is_bcn(t->d.format) && f->bw == 1 && t->pool && pool_sparse(t->pool)) {
+        VRED_ONCE("BCn fallback texture serial %llu in sparse pool is not supported yet", (unsigned long long)t->serial);
+        return NULL;
+    }
     uint32_t b = base; uint64_t need = 0; int wlast = 0;   // (the address space the last finer level asked for and did not get: once that much is free, a finer start is tried again, sparse_refresh)
     for (; res_candidate(t, f, b); b++) {
         int why = 0; vka_img *im = img_create_(t, f, b, 1, &why, &need); wlast = why;
