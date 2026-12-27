@@ -2,7 +2,7 @@ name: Build Peanuts Native APK
 
 on:
   push:
-    branches: [ "main", "port/valhall-mali-to-peanuts" ]
+    branches: [ "main", "port/valhall-mali-to-peanuts", "integration/valhall-optimizations" ]
   pull_request:
     branches: [ "mali" ]
   workflow_dispatch:
