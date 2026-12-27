@@ -2059,8 +2059,8 @@ static void enc_desc_update_run(const void *arg) {
     const VkWriteDescriptorSet *src = (const VkWriteDescriptorSet *)(b + sizeof *h);
     const size_t *off = (const size_t *)(src + h->n);
     const uint8_t *data = b + h->data_off;
-    VkWriteDescriptorSet *w = malloc((size_t)h->n * sizeof *w);
-    if (!w) { VRED_ONCE("descriptor encoder update: out of memory"); return; }
+    static VkWriteDescriptorSet w[VKA_DESC_MAX]; // single encoder consumer; no per-update allocation
+    if (h->n > VKA_DESC_MAX) { VRED_ONCE("descriptor encoder update: write count %u exceeds limit", h->n); return; }
     memcpy(w, src, (size_t)h->n * sizeof *w);
     for (uint32_t i = 0; i < h->n; i++) if (off[i]) {
         const void *p = data + off[i];
@@ -2069,10 +2069,10 @@ static void enc_desc_update_run(const void *arg) {
         else w[i].pBufferInfo = p;
     }
     vk.vkUpdateDescriptorSets(V.dev, h->n, w, 0, NULL);
-    free(w);
 }
 static int sets_update_encoder(uint32_t n, const VkWriteDescriptorSet *w) {
-    if (!n || !vka_enc_on()) return 0;
+    int mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
+    if (!mali || !VKA_ENV("DM_VK_MALI_ENC_DESC_SET", 1) || !n || n > VKA_DESC_MAX || !vka_enc_on()) return 0;
     size_t head = sizeof(enc_desc_update) + (size_t)n * sizeof *w + (size_t)n * sizeof(size_t);
     head = (head + 7) & ~(size_t)7;
     size_t total = head;
