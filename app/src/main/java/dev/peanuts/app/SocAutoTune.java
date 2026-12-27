@@ -230,7 +230,10 @@ public final class SocAutoTune {
                 || (chip.availMb > 0 && chip.availMb < 2200);
         if (oomGuard) {
             lines.add("DM_MEM_FILEBACK=1");
-            lines.add("DM_MEM_FILEBACK_KINDS=shader");
+            // Match Valhall's stronger guard for constrained devices and heavy titles.
+            // Texture pools are file-backed only in this explicit pressure/game profile;
+            // Peanuts native otherwise keeps the safer shader-only default.
+            lines.add("DM_MEM_FILEBACK_KINDS=shader,texture");
         }
 
         String summary;
@@ -246,7 +249,10 @@ public final class SocAutoTune {
             if (!Prefs.chosenFpsCap(c, id)) lines.add("DM_FPS_LIMIT=30");
             summary = "CTR Nitro-Fueled (" + tierLabel + "): audio follow fix + 30 fps cap when not manually set";
         } else if ("01007300020FA000".equals(id) || "01007820196A6000".equals(id) || "01004A4010FEA000".equals(id)) {
-            summary = "Bayonetta (" + tierLabel + "): Peanuts-supported memory guard";
+            // Valhall applies UNORM8 only to these known LDR ASTC game profiles.
+            // Never enable this globally: ASTC HDR blocks require the default FP16 path.
+            lines.add("DM_VK_ASTC_UNORM8=1");
+            summary = "Bayonetta (" + tierLabel + "): ASTC UNORM8 + Mali memory guard";
         } else if (SMO_TITLE_ID.equals(id)) {
             summary = "Super Mario Odyssey (" + tierLabel + "): Mali detected" + (oomGuard ? " · shader memory guard" : " · no game-specific override");
         } else if ("0100152000022000".equals(id)) {
