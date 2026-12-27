@@ -330,7 +330,7 @@ DM_VK_CHUNK	developer	Graphics			text			both
 DM_VK_CHUNK_PASS	developer	Graphics			text			both						
 DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game settings > Classic render passes				
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
-DM_VK_COMPILER_BG_CORES	advanced	Performance	Compiler CPU affinity	shader compilation causes frame-time spikes	toggle	Off=0;On=1	0 (off)	both	Restart required. On uses non-prime CPU tiers for background shader/PSO workers; it does not boost game-thread priority.					
+DM_VK_COMPILER_BG_CORES	advanced	Performance	Compiler CPU affinity	shader compilation causes frame-time spikes	choice	Off=0;Non-prime cores=1;Lowest-frequency cores=2	Off	both	Restart required. On uses non-prime CPU tiers for background shader/PSO workers; it does not boost game-thread priority.					
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
 DM_VK_CRT	developer	Graphics			text			both						
 DM_VK_CRT_LINES	developer	Graphics			text			both						
