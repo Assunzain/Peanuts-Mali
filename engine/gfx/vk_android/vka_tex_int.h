@@ -2,6 +2,7 @@
 #ifndef VKA_TEX_INT_H
 #define VKA_TEX_INT_H
 #include "vka.h"
+#include "vka_bc_decode.h"
 #include "vka_poolslot.h"
 #include "../nvn/nvn_gpu.h"
 #include "../tex/nvn_deswizzle.h"
