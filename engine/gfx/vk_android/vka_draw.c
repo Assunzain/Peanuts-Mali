@@ -2575,6 +2575,10 @@ static struct { int open; isnap base; VkPipeline ipipe; uint32_t wv, wp; VkDevic
     // the fast join (inst_fast): the moved block's uniform slots and their addresses at the run's first draw, the state generation, the draw's own records
     int fast, iv, ip; vka_range uv, up; uint32_t gen; uint64_t ibuf; int32_t prim, itype; int has_rt, has_sc; p_set_rt rt; p_scissor sc; } RUN;
 static uint64_t g_inst_runs, g_inst_joined, g_inst_falls, g_inst_fast;
+enum { IREJ_MESH, IREJ_NON_INDEXED, IREJ_INDIRECT, IREJ_EXPANDED, IREJ_MULTI_INSTANCE,
+       IREJ_BASE_INSTANCE, IREJ_SHADER_STAGES, IREJ_RASTER, IREJ_VERTEX_INPUT, IREJ_RETYPE,
+       IREJ_LAYOUT, IREJ_ENCODER, IREJ_INDEX_RANGE, IREJ_N };
+static uint64_t g_inst_rej[IREJ_N], g_inst_seen, g_inst_eligible, g_inst_snapshots, g_inst_start_checks, g_inst_start_same, g_inst_start_desc;
 static int inst_snap(isnap *s, VkPipeline p, VkBuffer ib, VkDeviceSize io, VkIndexType it, const p_draw_idx *di, const vka_dstate *d) {
     if (g_w.n > 64) return s->valid = 0;
     s->mem_gen = vka_gmem_gen();   // bounded draw ranges + pair gen
@@ -2710,10 +2714,8 @@ void vka_draw_prof(char *b, size_t n, double draws) {
     if (o < n) o += snprintf(b + o, n - o, "; pushes %.0f%% skipped as the last one", g_pd_skip + g_pd_push ? 100.0 * g_pd_skip / (double)(g_pd_skip + g_pd_push) : 0.0);
     g_pd_skip = g_pd_push = 0;
     if (o < n) o += snprintf(b + o, n - o, "; sets: walk %.2f, writes %.2f (driver segments %.2f, %.1f images %.2f), push %.2f", d.ps[0] * us, d.ps[1] * us, d.ps[3] * us, d.ps[5] / (double)d.n, d.ps[4] * us, d.ps[2] * us);
-    if (g_inst_on && o < n) o += snprintf(b + o, n - o, "; instanced runs %llu (%.1f draws joined each, %.0f%% of them without the walk), %llu fell back to single draws",
-                                          (unsigned long long)g_inst_runs, g_inst_runs ? (double)g_inst_joined / (double)g_inst_runs : 0.0,
-                                          g_inst_joined ? 100.0 * (double)g_inst_fast / (double)g_inst_joined : 0.0, (unsigned long long)g_inst_falls);
-    g_inst_runs = g_inst_joined = g_inst_fast = g_inst_falls = 0;
+    // Instancing counters are emitted and reset by vka_draw_pace only.
+
 }
 // The pace line's view of the draw path (vka_perf.c pace_tick, on the recording thread): the timed draws' mean per draw (us) and by phase, and the shortcuts' shares.
 // *draw_us: the mean whole time of a draw (0: none timed)
@@ -2733,11 +2735,22 @@ void vka_draw_pace(char *b, size_t n, double *draw_us) {
     if (o < n) o += (size_t)snprintf(b + o, n - o, "%svertex input kept %.0f %% (DM_VK_VIN_SKIP), vertex buffers kept %.0f %%, driver segments %.0f %% by their inputs (DM_VK_DRV_STAMP) of %.0f %% bound again",
                                       o ? "; " : "", vk + vb ? 100.0 * vk / (double)(vk + vb) : 0.0, bk + bb ? 100.0 * bk / (double)(bk + bb) : 0.0, dh ? 100.0 * ds / (double)dh : 0.0, dh + dm ? 100.0 * dh / (double)(dh + dm) : 0.0);
     if (g_inst_on && o < n) {
-        o += (size_t)snprintf(b + o, n - o, "; instancing %llu runs, %.1f joined/run, %.0f%% fast joins, %llu fallbacks",
-                              (unsigned long long)g_inst_runs, g_inst_runs ? (double)g_inst_joined / (double)g_inst_runs : 0.0,
-                              g_inst_joined ? 100.0 * (double)g_inst_fast / (double)g_inst_joined : 0.0,
-                              (unsigned long long)g_inst_falls);
+        o += (size_t)snprintf(b + o, n - o,
+            "; inst runs %llu joined %llu fast %llu fallback %llu; candidates %llu/%llu snapshots %llu start %llu same %llu desc %llu; reject mesh/non-indexed/indirect/expanded/instances/base/shader/raster/vin/retype/layout/encoder/index %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+            (unsigned long long)g_inst_runs, (unsigned long long)g_inst_joined, (unsigned long long)g_inst_fast,
+            (unsigned long long)g_inst_falls, (unsigned long long)g_inst_eligible, (unsigned long long)g_inst_seen,
+            (unsigned long long)g_inst_snapshots, (unsigned long long)g_inst_start_checks,
+            (unsigned long long)g_inst_start_same, (unsigned long long)g_inst_start_desc,
+            (unsigned long long)g_inst_rej[IREJ_MESH], (unsigned long long)g_inst_rej[IREJ_NON_INDEXED],
+            (unsigned long long)g_inst_rej[IREJ_INDIRECT], (unsigned long long)g_inst_rej[IREJ_EXPANDED],
+            (unsigned long long)g_inst_rej[IREJ_MULTI_INSTANCE], (unsigned long long)g_inst_rej[IREJ_BASE_INSTANCE],
+            (unsigned long long)g_inst_rej[IREJ_SHADER_STAGES], (unsigned long long)g_inst_rej[IREJ_RASTER],
+            (unsigned long long)g_inst_rej[IREJ_VERTEX_INPUT], (unsigned long long)g_inst_rej[IREJ_RETYPE],
+            (unsigned long long)g_inst_rej[IREJ_LAYOUT], (unsigned long long)g_inst_rej[IREJ_ENCODER],
+            (unsigned long long)g_inst_rej[IREJ_INDEX_RANGE]);
         g_inst_runs = g_inst_joined = g_inst_falls = g_inst_fast = 0;
+        g_inst_seen = g_inst_eligible = g_inst_snapshots = g_inst_start_checks = g_inst_start_same = g_inst_start_desc = 0;
+        memset(g_inst_rej, 0, sizeof g_inst_rej);
     }
 }
 #include "vka_memu_draw.inc"
@@ -3379,6 +3392,18 @@ DRAW_STEP int draw_bind(draw_st *c) {
     int icand = g_inst_on && !mesh && di && !di->ind && !expand && di->instances <= 1 && d->b.base_instance == 0 && sh[1] && !sh[2] && !sh[3] && !sh[4] && !d->rast_discard && !tfc /* a capture is drawn alone */
                 && V.vin_dyn && !VI.instance_stream && V.max_vin_bindings > INST_BIND && V.props.limits.maxVertexInputAttributes > INST_LOC   // bounded draw ranges
                 && !(k->vin_u | k->vin_s) && k->fs_variant == DMSH_VK_MOD_BASE && lay->push && vka_enc_on() && inst_ib(di, &i_ib, &i_io, &i_it);
+    if (g_inst_on) {
+        g_inst_seen++;
+        int why = mesh ? IREJ_MESH : !di ? IREJ_NON_INDEXED : di->ind ? IREJ_INDIRECT :
+            expand ? IREJ_EXPANDED : di->instances > 1 ? IREJ_MULTI_INSTANCE :
+            d->b.base_instance != 0 ? IREJ_BASE_INSTANCE : (!sh[1] || sh[2] || sh[3] || sh[4]) ? IREJ_SHADER_STAGES :
+            (d->rast_discard || tfc) ? IREJ_RASTER :
+            (!V.vin_dyn || VI.instance_stream || V.max_vin_bindings <= INST_BIND || V.props.limits.maxVertexInputAttributes <= INST_LOC) ? IREJ_VERTEX_INPUT :
+            ((k->vin_u | k->vin_s) || k->fs_variant != DMSH_VK_MOD_BASE) ? IREJ_RETYPE :
+            !lay->push ? IREJ_LAYOUT : !vka_enc_on() ? IREJ_ENCODER :
+            !inst_ib(di, &i_ib, &i_io, &i_it) ? IREJ_INDEX_RANGE : IREJ_N;
+        if (icand) g_inst_eligible++; else if (why < IREJ_N) g_inst_rej[why]++;
+    }
     int ijoin = icand && RUN.open && p == RUN.base.p && DY.valid && DY.pipe == RUN.ipipe && vka_enc_total() == RUN.mark && inst_same_draw(&RUN.base, i_ib, i_io, i_it, di, d);
     if (!ijoin) {
         if (RUN.open) inst_close();
@@ -3401,8 +3426,11 @@ DRAW_STEP int draw_bind(draw_st *c) {
                 if (!sets_push(lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { g_skipped++; return 0; }
             }
         } else {   // a run from the last draw drawn alone: the same draw with the object block moved
-            istart = !g_dry_pool && p == g_ia.p && DY.pipe == p && vka_enc_total() == g_ia.mark && inst_same_draw(&g_ia, i_ib, i_io, i_it, di, d)
-                     && inst_cmp(&g_ia, &i_wv, &i_wp, &i_d, 0) == 2 && !(VI.zero && VI.zb == INST_BIND) && VI.nb < 33 && VI.na < 32;
+            int start_same = !g_dry_pool && p == g_ia.p && DY.pipe == p && vka_enc_total() == g_ia.mark && inst_same_draw(&g_ia, i_ib, i_io, i_it, di, d);
+            if (g_inst_on) { g_inst_start_checks++; if (start_same) g_inst_start_same++; }
+            int start_desc = start_same && inst_cmp(&g_ia, &i_wv, &i_wp, &i_d, 0) == 2;
+            if (g_inst_on && start_desc) g_inst_start_desc++;
+            istart = start_desc && !(VI.zero && VI.zb == INST_BIND) && VI.nb < 33 && VI.na < 32;
             vka_shader *vv = istart ? inst_variant(sh[0], g_w.w[i_wv].dstBinding) : NULL, *vp = vv ? inst_variant(sh[1], g_w.w[i_wp].dstBinding) : NULL;
             VkPipeline ip = VK_NULL_HANDLE; VkDeviceSize wv = 0, wp = 0;
             if (vp) { vka_shader *ishv[VKA_NSTAGE]; memcpy(ishv, sh, sizeof ishv); ishv[0] = vv; ishv[1] = vp; ip = vka_gfx_pipeline(ishv, lay, k); }
@@ -3723,7 +3751,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
         } else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDrawIndexed(g_cb, (uint32_t)di->count, inst, 0, di->base_vertex, binst); if (tfc) vka_tf_end(g_cb); }   // tfc: the transform feedback capture around it (vka_tf.c)
     }
     g_draws++;
-    if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) g_ia.mark = vka_enc_total(); } else g_ia.valid = 0;   // a run may start from this draw
+    if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) { g_ia.mark = vka_enc_total(); g_inst_snapshots++; } } else g_ia.valid = 0;   // a run may start from this draw
     PT(8);
     if (vka_nan_on() >= 2 && vka_nan_split(R.cim, R.nci)) vka_rp_end();   // DM_VK_NANSCAN=2: a scan inside the game's pass
     if (DM_GAME_ND16_PASS_END && sh[1] && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && R.df == VK_FORMAT_D16_UNORM && !R.nci && d16_pass_end(sh[1]->key)) vka_rp_end();
