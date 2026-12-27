@@ -1257,6 +1257,7 @@ static int first_mode(const tex_t *t, const vka_fmt *f, int cpu, int rule_cpu) {
     return mode;
 }
 static void img_first_use(vka_img *im, const tex_t *t, VkCommandBuffer cb, int mode) {
+    if (V.mali_staging && !vka_mali_auth_pending((uint64_t)(uintptr_t)t->mem, t->L.size)) vka_mali_auth_reconcile((uint64_t)(uintptr_t)t->mem, t->L.size);
     vka_img_barrier(cb, im->img, im->aspect, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
     im->inited = 1;
     if (im->gl_ahb) return;   // GL interop: GL draws its content (a linear buffer: the layout change keeps its bytes); nothing to clear or upload
