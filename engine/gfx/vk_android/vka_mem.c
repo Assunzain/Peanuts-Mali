@@ -1361,6 +1361,30 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     vka_mali_auth_clear_range(addr, size);
     mali_sync_dir(addr, size, 1);
 }
+void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+    uint64_t end = addr + size, cur = addr;
+    mali_auth_range *auth = NULL; size_t n = 0;
+    pthread_mutex_lock(&g_mali_auth_mu);
+    for (size_t i = 0; i < g_mali_auth_n; i++) if (g_mali_auth[i].lo < end && g_mali_auth[i].hi > addr) n++;
+    if (n) auth = malloc(n * sizeof *auth);
+    if (auth) {
+        size_t j = 0;
+        for (size_t i = 0; i < g_mali_auth_n; i++) if (g_mali_auth[i].lo < end && g_mali_auth[i].hi > addr) {
+            uint64_t lo = g_mali_auth[i].lo > addr ? g_mali_auth[i].lo : addr;
+            uint64_t hi = g_mali_auth[i].hi < end ? g_mali_auth[i].hi : end;
+            auth[j++] = (mali_auth_range){lo, hi};
+        }
+    }
+    pthread_mutex_unlock(&g_mali_auth_mu);
+    if (n && !auth) return; /* fail closed: never overwrite GPU-authoritative bytes */
+    for (size_t i = 0; i < n && cur < end; i++) {
+        if (auth[i].lo > cur) mali_sync_dir(cur, auth[i].lo - cur, 1);
+        if (auth[i].hi > cur) cur = auth[i].hi;
+    }
+    if (cur < end) mali_sync_dir(cur, end - cur, 1);
+    free(auth);
+}
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
     mali_sync_dir(addr, size, 0);
