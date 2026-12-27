@@ -500,36 +500,53 @@ static int upload_bc_fallback(vka_img *im, const tex_t *t, VkCommandBuffer cb, u
         uint32_t z = is3d ? (im->depth >> lv ? im->depth >> lv : 1) : 1;
         uint32_t bx = (w + 3u) / 4u, by = (h + 3u) / 4u;
         size_t src_pitch = (size_t)bx * (size_t)src_bpb;
-        if (by && src_pitch > SIZE_MAX / by / z) { VRED_ONCE("BC fallback texture serial %llu source size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
-        size_t src_size = src_pitch * by * z;
-        size_t dst_slice = (size_t)w * h * f->dec_bpp;
-        if (z && dst_slice > SIZE_MAX / z) { VRED_ONCE("BC fallback texture serial %llu decoded size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
-        size_t dst_size = dst_slice * z;
         size_t stride = !linear ? src_pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, src_pitch);
         if (stride < src_pitch) { VRED_ONCE("BC fallback texture serial %llu has invalid linear stride %zu (row %zu)", (unsigned long long)t->serial, stride, src_pitch); *nbytes = bytes; return 1; }
+        // Keep staging bounded for large block-compressed textures; 3D levels stay whole because their slice layout is coupled.
+        uint32_t max_rows = by;
+        if (!is3d && src_pitch && (16u << 20) / src_pitch < max_rows) {
+            max_rows = (uint32_t)((16u << 20) / src_pitch);
+            if (!max_rows) max_rows = 1;
+        }
         for (uint32_t ly = 0; ly < (linear ? 1u : im->layers); ly++) {
-            // Allocate a fresh staging range per layer: vka_up_point may submit a copy before the next layer is decoded.
-            vka_span compressed_span, decoded_span;
-            if (!vka_scratch(src_size, 16, &compressed_span) || !vka_scratch(dst_size, 16, &decoded_span)) {
-                VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
-                *nbytes = bytes; return 1;
+            for (uint32_t y0 = 0; y0 < by; y0 += max_rows) {
+                uint32_t y1 = y0 + max_rows < by ? y0 + max_rows : by;
+                uint32_t py0 = y0 * 4u, py1 = y1 * 4u > h ? h : y1 * 4u;
+                uint32_t band_h = py1 - py0;
+                size_t src_rows = y1 - y0;
+                if (src_pitch > SIZE_MAX / src_rows / z) { VRED_ONCE("BC fallback texture serial %llu source size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
+                size_t src_size = src_pitch * src_rows * z;
+                size_t dst_slice = (size_t)w * band_h * f->dec_bpp;
+                if (z && dst_slice > SIZE_MAX / z) { VRED_ONCE("BC fallback texture serial %llu decoded size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
+                size_t dst_size = dst_slice * z;
+                vka_span compressed_span, decoded_span;
+                if (!vka_scratch(src_size, 16, &compressed_span) || !vka_scratch(dst_size, 16, &decoded_span)) {
+                    VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
+                    *nbytes = bytes; return 1;
+                }
+                if (linear) {
+                    for (uint32_t y = y0; y < y1; y++)
+                        memcpy(compressed_span.ptr + (size_t)(y - y0) * src_pitch, t->mem + (size_t)y * stride, src_pitch);
+                } else if (is3d) {
+                    if (nvn_deswizzle(d, lv + im->base, ly, t->mem, compressed_span.ptr, src_pitch)) {
+                        VRED_ONCE("BC fallback texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
+                        *nbytes = bytes; return 1;
+                    }
+                } else if (nvn_deswizzle_rows(d, lv + im->base, ly, t->mem,
+                                              compressed_span.ptr - (size_t)y0 * src_pitch, src_pitch, y0, y1)) {
+                    VRED_ONCE("BC fallback texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
+                    *nbytes = bytes; return 1;
+                }
+                for (uint32_t zz = 0; zz < z; zz++) {
+                    const uint8_t *src_slice = compressed_span.ptr + (size_t)zz * src_pitch * src_rows;
+                    uint8_t *dst_slice_ptr = decoded_span.ptr + (size_t)zz * dst_slice;
+                    vka_bc_decode_rows(f->bc_dec, src_slice, src_pitch, dst_slice_ptr, w, h, y0, y1);
+                }
+                VkBufferImageCopy copy = {decoded_span.off, 0, 0, {im->aspect, lv, ly, 1}, {0, (int32_t)py0, 0}, {w, band_h, z}};
+                vk.vkCmdCopyBufferToImage(cb, decoded_span.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+                bytes += dst_size;
+                if (!(cb = vka_up_point(cb))) { *nbytes = bytes; return 1; }
             }
-            if (linear) {
-                for (uint32_t y = 0; y < by; y++)
-                    memcpy(compressed_span.ptr + (size_t)y * src_pitch, t->mem + (size_t)y * stride, src_pitch);
-            } else if (nvn_deswizzle(d, lv + im->base, ly, t->mem, compressed_span.ptr, src_pitch)) {
-                VRED_ONCE("BC fallback texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
-                *nbytes = bytes; return 1;
-            }
-            for (uint32_t zz = 0; zz < z; zz++) {
-                const uint8_t *src_slice = compressed_span.ptr + (size_t)zz * src_pitch * by;
-                uint8_t *dst_slice_ptr = decoded_span.ptr + (size_t)zz * dst_slice;
-                vka_bc_decode_rows(f->bc_dec, src_slice, src_pitch, dst_slice_ptr, w, h, 0, by);
-            }
-            VkBufferImageCopy copy = {decoded_span.off, 0, 0, {im->aspect, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
-            vk.vkCmdCopyBufferToImage(cb, decoded_span.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
-            bytes += dst_size;
-            if (!(cb = vka_up_point(cb))) { *nbytes = bytes; return 1; }
         }
     }
     *nbytes = bytes;
