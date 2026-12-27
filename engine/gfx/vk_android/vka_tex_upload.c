@@ -1,5 +1,129 @@
 // Texture uploads from guest storage: tracked, filled, banded and sparse uploads, the parallel upload, zero rows and the same-bytes checks
 #include "vka_tex_int.h"
+#include "vka_bc_to_astc_spv.h"
+
+// BC1/2/3 -> ASTC 4x4: compute writes encoded ASTC blocks into host-visible staging,
+// then the normal transfer path copies those blocks into the sampled image.
+enum { BC_ASTC_DS_CHUNK = 128 };
+typedef struct bc_astc_ds_chunk {
+    VkDescriptorPool pool;
+    VkDescriptorSet sets[BC_ASTC_DS_CHUNK];
+    uint64_t fences[BC_ASTC_DS_CHUNK];
+    struct bc_astc_ds_chunk *next;
+} bc_astc_ds_chunk;
+static VkPipeline g_bc_astc_pipe;
+static VkPipelineLayout g_bc_astc_layout;
+static VkDescriptorSetLayout g_bc_astc_dsl;
+static bc_astc_ds_chunk *g_bc_astc_chunks;
+static pthread_mutex_t g_bc_astc_mu = PTHREAD_MUTEX_INITIALIZER;
+
+static int bc_astc_pipeline(void) {
+    pthread_mutex_lock(&g_bc_astc_mu);
+    if (g_bc_astc_pipe) { pthread_mutex_unlock(&g_bc_astc_mu); return 1; }
+    VkDescriptorSetLayoutBinding bindings[2] = {
+        {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL},
+    };
+    VkDescriptorSetLayoutCreateInfo di = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
+        .bindingCount = 2, .pBindings = bindings};
+    VkResult rc = vk.vkCreateDescriptorSetLayout(V.dev, &di, NULL, &g_bc_astc_dsl);
+    if (rc) { pthread_mutex_unlock(&g_bc_astc_mu); return 0; }
+    VkPushConstantRange push = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 5 * sizeof(uint32_t)};
+    VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+        .setLayoutCount = 1, .pSetLayouts = &g_bc_astc_dsl,
+        .pushConstantRangeCount = 1, .pPushConstantRanges = &push};
+    rc = vk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_bc_astc_layout);
+    if (rc) goto fail_layout;
+    VkShaderModuleCreateInfo si = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+        .codeSize = sizeof SPV_BC_TO_ASTC, .pCode = SPV_BC_TO_ASTC};
+    VkShaderModule module = VK_NULL_HANDLE;
+    rc = vk.vkCreateShaderModule(V.dev, &si, NULL, &module);
+    if (rc) goto fail_pipeline;
+    VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                  .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = module, .pName = "main"},
+        .layout = g_bc_astc_layout};
+    rc = vk.vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, &g_bc_astc_pipe);
+    vk.vkDestroyShaderModule(V.dev, module, NULL);
+    if (!rc) { pthread_mutex_unlock(&g_bc_astc_mu); return 1; }
+fail_pipeline:
+    if (g_bc_astc_layout) vk.vkDestroyPipelineLayout(V.dev, g_bc_astc_layout, NULL);
+    g_bc_astc_layout = VK_NULL_HANDLE;
+fail_layout:
+    if (g_bc_astc_dsl) vk.vkDestroyDescriptorSetLayout(V.dev, g_bc_astc_dsl, NULL);
+    g_bc_astc_dsl = VK_NULL_HANDLE;
+    pthread_mutex_unlock(&g_bc_astc_mu);
+    return 0;
+}
+
+int vka_bc_astc_available(void) { return bc_astc_pipeline(); }
+
+static int bc_astc_alloc_set(VkDescriptorSet *out, uint64_t **out_fence) {
+    pthread_mutex_lock(&g_bc_astc_mu);
+    uint64_t done = vka_done();
+    for (bc_astc_ds_chunk *p = g_bc_astc_chunks; p; p = p->next) {
+        for (int i = 0; i < BC_ASTC_DS_CHUNK; i++) if (p->fences[i] <= done) {
+            *out = p->sets[i]; *out_fence = &p->fences[i];
+            pthread_mutex_unlock(&g_bc_astc_mu); return 1;
+        }
+    }
+    bc_astc_ds_chunk *p = calloc(1, sizeof *p);
+    if (!p) { pthread_mutex_unlock(&g_bc_astc_mu); return 0; }
+    VkDescriptorPoolSize size = {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, BC_ASTC_DS_CHUNK * 2};
+    VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+        .maxSets = BC_ASTC_DS_CHUNK, .poolSizeCount = 1, .pPoolSizes = &size};
+    if (vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &p->pool)) { free(p); pthread_mutex_unlock(&g_bc_astc_mu); return 0; }
+    VkDescriptorSetLayout layouts[BC_ASTC_DS_CHUNK];
+    for (int i = 0; i < BC_ASTC_DS_CHUNK; i++) layouts[i] = g_bc_astc_dsl;
+    VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+        .descriptorPool = p->pool, .descriptorSetCount = BC_ASTC_DS_CHUNK, .pSetLayouts = layouts};
+    if (vk.vkAllocateDescriptorSets(V.dev, &ai, p->sets)) {
+        vk.vkDestroyDescriptorPool(V.dev, p->pool, NULL); free(p);
+        pthread_mutex_unlock(&g_bc_astc_mu); return 0;
+    }
+    p->next = g_bc_astc_chunks; g_bc_astc_chunks = p;
+    *out = p->sets[0]; *out_fence = &p->fences[0];
+    pthread_mutex_unlock(&g_bc_astc_mu);
+    return 1;
+}
+
+static int bc_astc_transcode(VkCommandBuffer cb, uint8_t codec, uint32_t bx, uint32_t by,
+                             uint32_t slices, uint32_t src_bpb, const vka_span *src, const vka_span *dst) {
+    if (!cb || !src || !dst || !bx || !by || !slices || (src_bpb != 8 && src_bpb != 16)) return 0;
+    if (codec != VKA_BC1_RGB && codec != VKA_BC1_RGBA && codec != VKA_BC2 && codec != VKA_BC3) return 0;
+    VkDeviceSize src_bytes = (VkDeviceSize)bx * by * slices * src_bpb;
+    VkDeviceSize dst_bytes = (VkDeviceSize)bx * by * slices * 16u;
+    if (src_bytes > V.props.limits.maxStorageBufferRange || dst_bytes > V.props.limits.maxStorageBufferRange) return 0;
+    VkDescriptorSet ds = VK_NULL_HANDLE; uint64_t *fence = NULL;
+    if (!bc_astc_alloc_set(&ds, &fence)) return 0;
+    VkDescriptorBufferInfo bi[2] = {
+        {src->buf, src->off, src_bytes}, {dst->buf, dst->off, dst_bytes}
+    };
+    VkWriteDescriptorSet wr[2] = {
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[0]},
+        {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 1, .descriptorCount = 1,
+         .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, .pBufferInfo = &bi[1]},
+    };
+    vk.vkUpdateDescriptorSets(V.dev, 2, wr, 0, NULL);
+    VkMemoryBarrier pre = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_HOST_WRITE_BIT, .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            0, 1, &pre, 0, NULL, 0, NULL);
+    vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_bc_astc_pipe);
+    vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, g_bc_astc_layout, 0, 1, &ds, 0, NULL);
+    vka_dyn_invalidate();
+    uint32_t pc[5] = {bx, by, slices, codec, src_bpb / 4u};
+    vk.vkCmdPushConstants(cb, g_bc_astc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, pc);
+    vk.vkCmdDispatch(cb, (bx + 7u) / 8u, (by + 7u) / 8u, slices);
+    VkMemoryBarrier post = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT, .dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT};
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            0, 1, &post, 0, NULL, 0, NULL);
+    *fence = vka_fence_last() + 1;
+    return 1;
+}
+
 static uint64_t g_rows_up;   // bytes of partial row re-uploads (upload_rows_tracked)
 int mem_any(const uint8_t *p, uint64_t n) { uint64_t i = 0, v; for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); if (v) return 1; } for (; i < n; i++) if (p[i]) return 1; return 0; }
 uint64_t g_st_up[4], g_reup;
@@ -105,7 +229,7 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
 // a buffer texture's rows (img_create_) the same way: one row of pitch bytes each, through tbuf_rows_copy (its last row ends at the storage's end)
 int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER;   // tbuf (see above)
-    if (!(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
+    if (f->bc_dec || !(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
     uint32_t bx = (im->w + f->bw - 1) / f->bw, by = (im->h + f->bh - 1) / f->bh; size_t pitch = (size_t)bx * f->bpb, st = tbuf ? pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, pitch);
     if (st < pitch) return 0;
     uint32_t r0 = (uint32_t)(lo / st), r1 = (uint32_t)((hi + st - 1) / st); if (r1 > by) r1 = by;
@@ -127,7 +251,7 @@ int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t 
 // texture again. 0 = not such a texture, or content the GPU has pending writes over (the caller uploads all of it)
 int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, uint64_t old) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
-    if (!VKA_ENV("DM_VK_BANDS", 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER /* tbuf */ || im->depth > 1 ||
+    if (f->bc_dec || !VKA_ENV("DM_VK_BANDS", 1) || im->vpool || im->m.z || im->is_video || vka_nan_on() || f->kind >= 3 || d->target == NVN_TEXTURE_TARGET_3D || d->target == NVN_TEXTURE_TARGET_BUFFER /* tbuf */ || im->depth > 1 ||
         (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) || im->L.size < (1u << 20)) return 0;
     uint64_t seen; uint8_t *c = gw_content(t->mem, t->L.size, &seen);
     if (c) { free(c); return 0; }
@@ -479,7 +603,101 @@ void upload(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // (callers hol
     uint64_t t0 = now_ns(), nb = 0; upload_(im, t, cb, &nb);
     atomic_fetch_add_explicit(&g_up_ns, now_ns() - t0, memory_order_relaxed); atomic_fetch_add_explicit(&g_up_bytes, nb, memory_order_relaxed);
 }
+static int upload_bc_fallback(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
+    const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;
+    if (!f->bc_dec) return 0;
+    if (im->vpool) {
+        VRED_ONCE("BC fallback texture serial %llu is in a sparse virtual pool; CPU decode upload is not available for sparse pages", (unsigned long long)t->serial);
+        *nbytes = 0; return 1;
+    }
+    int src_bw = 0, src_bh = 0, src_bpb = nvn_fmt_bpb(d->format, &src_bw, &src_bh);
+    if (src_bpb <= 0 || src_bw != 4 || src_bh != 4 || (!f->dec_bpp && !f->dec_astc)) {
+        VRED_ONCE("BC fallback texture serial %llu format %#x has unsupported source block geometry (%d bytes, %ux%u)",
+                  (unsigned long long)t->serial, d->format, src_bpb, src_bw, src_bh);
+        *nbytes = 0; return 1;
+    }
+    int linear = im->is_video || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET));
+    int is3d = d->target == NVN_TEXTURE_TARGET_3D;
+    uint64_t bytes = 0;
+    for (uint32_t lv = 0; lv < (linear ? 1u : im->levels); lv++) {
+        uint32_t w = im->w >> lv ? im->w >> lv : 1, h = im->h >> lv ? im->h >> lv : 1;
+        uint32_t z = is3d ? (im->depth >> lv ? im->depth >> lv : 1) : 1;
+        uint32_t bx = (w + 3u) / 4u, by = (h + 3u) / 4u;
+        size_t src_pitch = (size_t)bx * (size_t)src_bpb;
+        size_t stride = !linear ? src_pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, src_pitch);
+        if (stride < src_pitch) { VRED_ONCE("BC fallback texture serial %llu has invalid linear stride %zu (row %zu)", (unsigned long long)t->serial, stride, src_pitch); *nbytes = bytes; return 1; }
+        // Keep staging bounded for large block-compressed textures; 3D levels stay whole because their slice layout is coupled.
+        uint32_t max_rows = by;
+        if (!is3d) {
+            const size_t budget = 16u << 20;
+            if (src_pitch && budget / src_pitch < max_rows) max_rows = (uint32_t)(budget / src_pitch);
+            size_t decoded_block_row = f->dec_astc ? (size_t)bx * 16u : (size_t)w * 4u * f->dec_bpp;
+            if (decoded_block_row && budget / decoded_block_row < max_rows) max_rows = (uint32_t)(budget / decoded_block_row);
+            if (!max_rows) max_rows = 1;
+        }
+        for (uint32_t ly = 0; ly < (linear ? 1u : im->layers); ly++) {
+            for (uint32_t y0 = 0; y0 < by; y0 += max_rows) {
+                uint32_t y1 = y0 + max_rows < by ? y0 + max_rows : by;
+                uint32_t py0 = y0 * 4u, py1 = y1 * 4u > h ? h : y1 * 4u;
+                uint32_t band_h = py1 - py0;
+                size_t src_rows = y1 - y0;
+                if (src_pitch > SIZE_MAX / src_rows / z) { VRED_ONCE("BC fallback texture serial %llu source size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
+                size_t src_size = src_pitch * src_rows * z;
+                size_t dst_slice = f->dec_astc ? (size_t)bx * src_rows * 16u : (size_t)w * band_h * f->dec_bpp;
+                if (z && dst_slice > SIZE_MAX / z) { VRED_ONCE("BC fallback texture serial %llu decoded size overflow", (unsigned long long)t->serial); *nbytes = bytes; return 1; }
+                size_t dst_size = dst_slice * z;
+                vka_span compressed_span, decoded_span;
+                VkDeviceSize staging_align = V.props.limits.minStorageBufferOffsetAlignment;
+                if (staging_align < 16) staging_align = 16;
+                if (!vka_scratch(src_size, staging_align, &compressed_span) || !vka_scratch(dst_size, staging_align, &decoded_span)) {
+                    VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
+                    *nbytes = bytes; return 1;
+                }
+                if (linear) {
+                    for (uint32_t y = y0; y < y1; y++)
+                        memcpy(compressed_span.ptr + (size_t)(y - y0) * src_pitch, t->mem + (size_t)y * stride, src_pitch);
+                } else if (is3d) {
+                    if (nvn_deswizzle(d, lv + im->base, ly, t->mem, compressed_span.ptr, src_pitch)) {
+                        VRED_ONCE("BC fallback texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
+                        *nbytes = bytes; return 1;
+                    }
+                } else if (nvn_deswizzle_rows(d, lv + im->base, ly, t->mem,
+                                              compressed_span.ptr - (size_t)y0 * src_pitch, src_pitch, y0, y1)) {
+                    VRED_ONCE("BC fallback texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target);
+                    *nbytes = bytes; return 1;
+                }
+                VkBufferImageCopy copy;
+                if (f->dec_astc) {
+                    if (!bc_astc_transcode(cb, f->bc_dec, bx, (uint32_t)src_rows, z, (uint32_t)src_bpb,
+                                           &compressed_span, &decoded_span)) {
+                        VRED_ONCE("BC ASTC compute fallback unavailable for texture serial %llu; this texture upload is skipped",
+                                  (unsigned long long)t->serial);
+                        *nbytes = bytes; return 1;
+                    }
+                    copy = (VkBufferImageCopy){decoded_span.off, bx * 4u, (uint32_t)src_rows * 4u,
+                        {im->aspect, lv, ly, 1}, {0, (int32_t)py0, 0}, {w, band_h, z}};
+                } else {
+                    for (uint32_t zz = 0; zz < z; zz++) {
+                        const uint8_t *src_slice = compressed_span.ptr + (size_t)zz * src_pitch * src_rows;
+                        uint8_t *dst_slice_ptr = decoded_span.ptr + (size_t)zz * dst_slice;
+                        vka_bc_decode_rows(f->bc_dec, src_slice, src_pitch, dst_slice_ptr, w, h, y0, y1);
+                    }
+                    copy = (VkBufferImageCopy){decoded_span.off, 0, 0, {im->aspect, lv, ly, 1}, {0, (int32_t)py0, 0}, {w, band_h, z}};
+                }
+                vk.vkCmdCopyBufferToImage(cb, decoded_span.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+                bytes += dst_size;
+                if (!(cb = vka_up_point(cb))) { *nbytes = bytes; return 1; }
+            }
+        }
+    }
+    *nbytes = bytes;
+    static _Atomic int logged;
+    if (!atomic_exchange(&logged, 1))
+        VLOG("BC fallback active: BC1/2/3 use GPU ASTC 4x4 transcode when supported; other BC formats use CPU decode (DM_VK_BC_DECODE=0 disables fallback)");
+    return 1;
+}
 static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *nbytes) {
+    if (upload_bc_fallback(im, t, cb, nbytes)) return;
     if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) { uint64_t nb = 0; tbuf_rows_copy(im, t, cb, 0, im->h, &nb); *nbytes = nb; return; }   // a buffer texture: its rows (img_create_)
     if (!im->vpool && upload_mt(im, t, cb, nbytes)) return;   // (a sparse pool's storage is read through its page table below, never at its address)
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f;

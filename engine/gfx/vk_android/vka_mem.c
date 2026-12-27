@@ -536,7 +536,7 @@ static void fd_alias_gpu_probe(void) {
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
-    VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
+    VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5, t_alloc = 0, t_prot = 0, t_copy = 0, t_map = 0, t_pf = 0, t_back = 0;
     vka_fd_memory exported = {.fd = -1};
     if (g_nsg == g_sgcap) {   // the table's room first: the insert below comes after the range is replaced. Segments are added only under g_pl, which the caller holds, so the room stays
         pthread_rwlock_wrlock(&g_rw); int room = sg_room(); pthread_rwlock_unlock(&g_rw);
@@ -563,16 +563,16 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         }
         vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0);
     }
-    p1 = mono_ns(); g_ph[0] += p1 - p0;
+    p1 = mono_ns(); t_alloc = p1 - p0; g_ph[0] += t_alloc;
     nvn_dirty_hold((const void *)lo, n);   // (see the note above prot_known; released after swap_end)
     prun pr[MAXRUN]; int npr = prot_runs(lo, hi, pr, MAXRUN), exact = prot_known(pr, &npr, lo, hi);
-    p2 = mono_ns(); g_ph[1] += p2 - p1; p1 = p2;
+    p2 = mono_ns(); t_prot = p2 - p1; g_ph[1] += t_prot; p1 = p2;
     void *p = NULL; int ok = 0, replaced = 0;
     swap_begin(lo, hi);
     prot_readonly(pr, npr);   // writers wait in the fault hook from here
     if ((s.fd_alias ? (p = exported.mapped, 0) : vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &p)) == 0 && p) {
         copy_readable(p, lo, pr, npr);
-        p3 = mono_ns(); g_ph[2] += p3 - p2; p2 = p3;
+        p3 = mono_ns(); t_copy = p3 - p2; g_ph[2] += t_copy; p2 = p3;
         replaced = 1;   // (from here the range's pages are replaced: the placed map, or anonymous pages with the bytes after a failed one)
         if (s.fd_alias) {
             void *q = (void *)syscall(__NR_mmap, lo, (size_t)n, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, exported.fd, 0);
@@ -594,9 +594,9 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     }
     if (exported.fd >= 0) close(exported.fd);
     static int pf = -1; if (pf < 0) { const char *e = getenv("DM_VK_PREFAULT"); pf = !(e && !strcmp(e, "0")); if (!pf) VLOG("DM_VK_PREFAULT=0: placed maps are not faulted in (a diagnostic: DM_VK_NANSCAN's placed memory test shows whether the driver needs it)"); }
-    p3 = mono_ns();
+    p3 = mono_ns(); t_map = p3 - p2;
     if (ok && pf) prefault(lo, hi);   // before any mprotect splits the mapping (see prefault)
-    p4 = mono_ns();
+    p4 = mono_ns(); t_pf = p4 - p3;
     if (!ok) { for (int i = 0; i < npr; i++) if (pr[i].prot >= 0) sw_mprotect(pr[i].lo, pr[i].hi - pr[i].lo, pr[i].prot); }
     else prot_apply(pr, npr);   // the placed map is read-write: the protections the range had
     swap_end_ok(ok && exact);   // (marked if it failed, a call failed, the runs were not all known or a snapshot was read meanwhile)
@@ -604,11 +604,12 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     nvn_dirty_unhold();
     if (ok && pf) prefault_line();
     if (replaced) fb_placed(lo, hi);   // (a file-backed piece under it: its pages were replaced with its bytes; its file range is punched)
-    p5 = mono_ns();
-    g_ph[3] += p3 - p2; g_ph[4] += p4 - p3; g_ph[5] += p5 - p4;
-    if (!(++g_ph_n & 255)) {
+    p5 = mono_ns(); t_back = p5 - p4;
+    g_ph[3] += t_map; g_ph[4] += t_pf; g_ph[5] += t_back;
+    if (p5 - p0 >= 5000000ull) VLOG("slow pool placement: %#lx+%#llx (%.1f ms): allocation %.1f, protections read %.1f, copy %.1f, placed map %.1f, prefault %.1f, protections back %.1f ms", (unsigned long)lo, (unsigned long long)n, (p5 - p0) / 1e6, t_alloc / 1e6, t_prot / 1e6, t_copy / 1e6, t_map / 1e6, t_pf / 1e6, t_back / 1e6);
+    if (!(++g_ph_n & 15)) {
         char dg[512]; vkpg_line(&g_pg, dg, sizeof dg);   // (g_pl held: the ask table is stable)
-        VLOG("placed memory: %llu placements: allocation %.0f ms, protections read %.0f ms (%.0f lines of /proc/self/maps a read), copy %.0f ms, maps %.0f ms, prefault %.0f ms, protections back %.0f ms; %d memory maps of %d at the last count%s",
+        VLOG("placed memory: %llu placements (diagnostic every 16): allocation %.0f ms, protections read %.0f ms (%.0f lines of /proc/self/maps a read), copy %.0f ms, maps %.0f ms, prefault %.0f ms, protections back %.0f ms; %d memory maps of %d at the last count%s",
              (unsigned long long)g_ph_n, g_ph[0] / 1e6, g_ph[1] / 1e6, (double)g_maps_lines / g_ph_n, g_ph[2] / 1e6, g_ph[3] / 1e6, g_ph[4] / 1e6, g_ph[5] / 1e6, atomic_load(&g_maps_n), atomic_load(&g_maps_max), dg);
     }
     if (!ok) { VRED("pool memory %#lx+%#llx: placed map %d at %p", (unsigned long)lo, (unsigned long long)n, r, p); if (s.fd_alias) vk.vkUnmapMemory(V.dev, s.mem); vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); return 0; }
@@ -1613,7 +1614,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
             if (parts_placed(&g_pool[i], a, e)) { if (!cp.id && g_pool[i].lazy == 1) cp = g_pool[i]; continue; }
             if (g_pool[i].lazy == 2) busy = 1; else { k = i; break; }
         }
-        if (k < 0 && busy) { pthread_cond_wait(&g_lzcv, &g_pmu); pthread_mutex_unlock(&g_pmu); continue; }
+        if (k < 0 && busy) { uint64_t tw = mono_ns(); pthread_cond_wait(&g_lzcv, &g_pmu); uint64_t waited = mono_ns() - tw; if (waited >= 5000000ull) VLOG("pool placement dependency wait: %.1f ms for %#lx+%#lx (%s)", waited / 1e6, (unsigned long)a, (unsigned long)(e - a), why ? why : "unknown"); pthread_mutex_unlock(&g_pmu); continue; }
         if (k < 0) { *ng = (negent){gen, a, e, join}; pthread_mutex_unlock(&g_pmu); if (cp.id && join) join_placed(&cp, a, e, why); return; }   // join   // (gen read before the scan: a pool added since bumped it)
         if (ndone == NDONE) { pthread_mutex_unlock(&g_pmu); static _Atomic int nr; if (!atomic_fetch_add(&nr, 1)) VRED("the GPU is given %#lx+%#lx across more than %d memory pools placed by parts: the rest is not placed", (unsigned long)a, (unsigned long)(e - a), NDONE); return; }
         pool_ent pe = g_pool[k]; g_pool[k].lazy = 2;
@@ -1622,7 +1623,7 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         int whole = !(pe.part && vkp_part(pe.mem, pe.size, a, e, part_gran(), &plo, &phi));
         seglist l = pe.segs; int lg = 0, span = 0, joinq = 0; uint64_t tot = 0, t0 = mono_ns(), mine = 0;   // (l: the parts it holds already)
         uintptr_t sa = a > pe.mem ? a : pe.mem, se = e < pe.mem + pe.size ? e : pe.mem + pe.size;   // the ask in the pool
-        pthread_mutex_lock(&g_pl);
+        uint64_t tw_pl = mono_ns(); pthread_mutex_lock(&g_pl); uint64_t wait_pl = mono_ns() - tw_pl;
         int placed = place_pool(plo, phi - plo, &l, &lg, &tot, &mine);
         vkpg_ask(&g_pg, why, mine);   // (g_pl held)
         if (placed && !whole && join) span = !vka_addr(sa, se - sa, NULL, NULL, NULL);   // join (no ask to join, nothing to report)
@@ -1646,12 +1647,12 @@ static void pool_need(const void *addr, uint64_t len, const char *why, int join)
         static int nlog; int first = nlog++ < 8 || (whole && pe.pbytes);
         pthread_mutex_unlock(&g_pmu);
         if (!placed) { static _Atomic int nred; if (atomic_fetch_add(&nred, 1) < 8) VRED("memory pool %#lx+%#llx is not in placed memory: the GPU does not see it", (unsigned long)pe.mem, (unsigned long long)pe.size); }
-        else if (whole && pe.pbytes) VLOG("memory pool %#lx+%#llx placed whole after %u parts (%.0f MiB) when the GPU was given %#lx+%#lx (%s; %.1f ms): ranges across the parts' ends lie in two segments",
-                                         (unsigned long)pe.mem, (unsigned long long)pe.size, nparts, pe.pbytes / 1048576.0, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6);
-        else if (whole && first) VLOG("memory pool %#lx+%#llx placed when the GPU was given %#lx+%#lx (%s; %.1f ms)", (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6);
+        else if (whole && pe.pbytes) VLOG("memory pool %#lx+%#llx placed whole after %u parts (%.0f MiB) when the GPU was given %#lx+%#lx (%s; %.1f ms, placement-lock wait %.1f ms): ranges across the parts' ends lie in two segments",
+                                         (unsigned long)pe.mem, (unsigned long long)pe.size, nparts, pe.pbytes / 1048576.0, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6, wait_pl / 1e6);
+        else if (whole && first) VLOG("memory pool %#lx+%#llx placed when the GPU was given %#lx+%#lx (%s; %.1f ms, placement-lock wait %.1f ms)", (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6, wait_pl / 1e6);
         else if (!whole && mine && (nparts <= 8 || !(nparts & 63)))
-            VLOG("memory pool %#lx+%#llx: part %u, %#llx+%#llx (%.0f MiB), placed when the GPU was given %#lx+%#lx (%s; %.1f ms; %.0f MiB of the pool placed)", (unsigned long)pe.mem, (unsigned long long)pe.size, nparts,
-                 (unsigned long long)plo, (unsigned long long)(phi - plo), mine / 1048576.0, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6, (pe.pbytes + mine) / 1048576.0);
+            VLOG("memory pool %#lx+%#llx: part %u, %#llx+%#llx (%.0f MiB), placed when the GPU was given %#lx+%#lx (%s; %.1f ms; %.0f MiB of the pool placed; placement-lock wait %.1f ms)", (unsigned long)pe.mem, (unsigned long long)pe.size, nparts,
+                 (unsigned long long)plo, (unsigned long long)(phi - plo), mine / 1048576.0, (unsigned long)a, (unsigned long)(e - a), why, (mono_ns() - t0) / 1e6, (pe.pbytes + mine) / 1048576.0, wait_pl / 1e6);
         if (span && joinq && (nspan <= 4 || !(nspan & 63))) VLOG("memory pool %#lx+%#llx (placed by parts): the GPU is given %#lx+%#lx (%s) across two of its parts: they are joined into one at the replay's next submission (%u so far)",
                                                                (unsigned long)pe.mem, (unsigned long long)pe.size, (unsigned long)a, (unsigned long)(e - a), why, nspan);
         else if (span && !joinq) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("memory pool %#lx+%#llx (placed by parts): the GPU is given %#lx+%#lx (%s) across two of its parts, which are not joined (%s): lookups over the whole range fail (draws that need it in one piece are skipped)",
@@ -1680,8 +1681,15 @@ static void lazy_release_note(uintptr_t lo, uintptr_t hi) {
 // render thread that cost 8-19 ms and a dropped frame each time. The game may touch the range meanwhile: reads and writes reach the placed memory until unplace turns the
 // range read-only (writers then wait in the fault hook until the swap ends), and the copy is made after that, so no write is lost. A release of guest memory over a range
 // still being given back (vka_mem_release) waits for it first, since the host maps fresh pages there next
-typedef struct gb_job { struct gb_job *next; segvec v; uintptr_t lo, hi; } gb_job;
-static gb_job *g_gb_head, *g_gb_tail; static pthread_mutex_t g_gbmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gbcv = PTHREAD_COND_INITIALIZER;
+typedef struct gb_job { struct gb_job *next; segvec v; uintptr_t lo, hi; uint64_t queued_ns; } gb_job;
+static gb_job *g_gb_head, *g_gb_tail;
+static pthread_mutex_t g_gbmu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_gbcv = PTHREAD_COND_INITIALIZER;
+// Queue diagnostics: distinguish time saved on the replay thread from work that merely
+// accumulates on the worker during rapid pool churn. These counters never steer memory
+// lifetime decisions; the pending-range protocol remains the source of truth.
+static _Atomic uint64_t g_gb_queued, g_gb_queue_peak, g_gb_queue_wait_ns, g_gb_work_ns;
+static _Atomic uint64_t g_gb_jobs;
 static int giveback_async(void) {
     static int v = -1;
     if (v < 0) { v = VKA_ENV("DM_VK_GIVEBACK_ASYNC", DM_GAME_POOL_GIVEBACK_ASYNC) != 0; if (v) VLOG("pool give-backs on a worker thread (DM_VK_GIVEBACK_ASYNC=1, or this game's default)"); }
@@ -1693,10 +1701,25 @@ static void *gb_worker(void *arg) {
         pthread_mutex_lock(&g_gbmu);
         while (!g_gb_head) pthread_cond_wait(&g_gbcv, &g_gbmu);
         gb_job *j = g_gb_head; g_gb_head = j->next; if (!g_gb_head) g_gb_tail = NULL;
+        atomic_fetch_sub_explicit(&g_gb_queued, 1, memory_order_relaxed);
         pthread_mutex_unlock(&g_gbmu);
+        uint64_t work_start = mono_ns();
+        uint64_t queue_wait = j->queued_ns ? work_start - j->queued_ns : 0;
         unplace_all(&j->v);
         fb_gone(j->lo, j->hi, 1);
         pend_done(j->lo, j->hi);   // (the job's own entry, made at gpb_pool_del: a release of the range waits until here)
+        uint64_t work_ns = mono_ns() - work_start;
+        atomic_fetch_add_explicit(&g_gb_queue_wait_ns, queue_wait, memory_order_relaxed);
+        atomic_fetch_add_explicit(&g_gb_work_ns, work_ns, memory_order_relaxed);
+        uint64_t jobs = atomic_fetch_add_explicit(&g_gb_jobs, 1, memory_order_relaxed) + 1;
+        if (jobs <= 8 || !(jobs & 15)) {
+            VLOG("pool give-back worker: %llu jobs (early sample / every 16), queue depth %llu (peak %llu), avg queue wait %.2f ms, avg give-back %.2f ms",
+                 (unsigned long long)jobs,
+                 (unsigned long long)atomic_load_explicit(&g_gb_queued, memory_order_relaxed),
+                 (unsigned long long)atomic_load_explicit(&g_gb_queue_peak, memory_order_relaxed),
+                 atomic_load_explicit(&g_gb_queue_wait_ns, memory_order_relaxed) / (double)jobs / 1e6,
+                 atomic_load_explicit(&g_gb_work_ns, memory_order_relaxed) / (double)jobs / 1e6);
+        }
         free(j);
     }
     return NULL;
@@ -1712,10 +1735,13 @@ static int giveback_queue(segvec *v, uintptr_t lo, uintptr_t hi) {   // 1 = queu
     pthread_once(&once, gb_start);
     if (!g_gb_ok) return 0;
     gb_job *j = malloc(sizeof *j); if (!j) return 0;
-    *j = (gb_job){NULL, *v, lo, hi}; *v = (segvec){0};
+    *j = (gb_job){.next = NULL, .v = *v, .lo = lo, .hi = hi, .queued_ns = mono_ns()}; *v = (segvec){0};
     pthread_mutex_lock(&g_gbmu);
     if (g_gb_tail) g_gb_tail->next = j; else g_gb_head = j;
     g_gb_tail = j;
+    uint64_t depth = atomic_fetch_add_explicit(&g_gb_queued, 1, memory_order_relaxed) + 1;
+    uint64_t peak = atomic_load_explicit(&g_gb_queue_peak, memory_order_relaxed);
+    while (depth > peak && !atomic_compare_exchange_weak_explicit(&g_gb_queue_peak, &peak, depth, memory_order_relaxed, memory_order_relaxed)) {}
     pthread_cond_signal(&g_gbcv); pthread_mutex_unlock(&g_gbmu);
     return 1;
 }
@@ -2187,7 +2213,9 @@ static void maps_tick(int *line_due) {
     double scan_ms = (mono_ns() - t0) / 1e6;
     atomic_store(&g_maps_n, (int)m.total); atomic_store(&g_maps_max, mx);
     int pct = (int)(m.total * 100 / mx), step = pct / 10, act = 0;
-    size_t want = vkmb_block(m.total, mx, 64 << 10), had = nvn_dirty_block_bytes();
+    int is_mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
+    size_t want = (!is_mali || m.total * 100 >= (long)VKMB_BUDGET_PCT * mx) ? vkmb_block(m.total, mx, 64 << 10) : 0;
+    size_t had = nvn_dirty_block_bytes();
     if (want > had) { nvn_dirty_block_at_least(want); act = 1; }
     long shed = vkmb_shed(m.total, mx, VKA_ENV("DM_VK_MAPS_BUDGET", VKMB_BUDGET_PCT), VKMB_TARGET_PCT);
     int npieced = 0; long inseg = 0; for (int i = 0; i < nseg; i++) if (g_ms_pc[i] > 1) { npieced++; inseg += g_ms_pc[i] - 1; }

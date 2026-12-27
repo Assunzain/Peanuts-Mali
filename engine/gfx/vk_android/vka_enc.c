@@ -45,6 +45,7 @@ enum { RING_ROOM = 4096 };
 static uint8_t *g_ring;
 static _Atomic uint64_t g_head, g_tail;   // bytes made / taken (positions mod RING)
 static uint64_t g_ph;                      // the producer's head (published at each call's end)
+static uint64_t g_tail_seen;                // producer-local conservative tail; refreshed only when ring space is tight
 static _Atomic int g_csleep, g_pwait;      // the consumer sleeps on g_cseq; the producer waits on g_pseq
 static _Atomic uint32_t g_cseq, g_pseq;
 static _Atomic uint64_t g_pwant;          // the tail the producer waits for
@@ -104,24 +105,37 @@ static inline void publish(void) {
     atomic_thread_fence(memory_order_seq_cst);   // the head before the encoder's sleep flag is read
     if (atomic_load(&g_csleep) && atomic_exchange(&g_csleep, 0)) { atomic_fetch_add(&g_cseq, 1); fwake(&g_cseq); }   // one wake a sleep (clearing a flag of the encoder's next sleep is safe: it read the sequence before setting it, and the bump follows)
 }
+// Refresh the producer's cached tail only when the requested end could exceed the ring.
+// A stale tail is always behind the consumer, so it can cause an early wait but never overwrite
+// an unread record. This removes an acquire-load of the shared cache line from every Vulkan call.
+static inline void ring_room(uint64_t end) {
+    if (end - g_tail_seen <= RING) return;
+    uint64_t t = atomic_load_explicit(&g_tail, memory_order_acquire);
+    if (t > g_tail_seen) g_tail_seen = t;
+    if (end - g_tail_seen > RING) {
+        wait_tail(end - RING);
+        t = atomic_load_explicit(&g_tail, memory_order_acquire);
+        if (t > g_tail_seen) g_tail_seen = t;
+    }
+}
 // Room for a record of n bytes (8-byte multiple), contiguous in the ring
 static void *rec_alloc(uint32_t id, size_t n) {
     uint64_t pos = g_ph % RING;
     if (pos + n > RING) {   // a wrap record fills the rest of the ring
         uint64_t rest = RING - pos;
-        if (g_ph + rest - atomic_load_explicit(&g_tail, memory_order_acquire) > RING) wait_tail(g_ph + rest - RING);
+        ring_room(g_ph + rest);
         ((hdr *)(g_ring + pos))->id = E_WRAP; ((hdr *)(g_ring + pos))->size = (uint32_t)rest;
         g_ph += rest; pos = 0;
     }
-    if (g_ph + n - atomic_load_explicit(&g_tail, memory_order_acquire) > RING) wait_tail(g_ph + n - RING);
+    ring_room(g_ph + n);
     hdr *h = (hdr *)(g_ring + pos); h->id = id; h->size = (uint32_t)n;
     return h;
 }
-// Calls are handed over in batches of DM_VK_ENC_BATCH bytes (default 4096; 0 = each call), and at once at every wait, sync, part switch and stop: each store to the
+// Calls are handed over in batches of DM_VK_ENC_BATCH bytes (default 8192; 0 = each call), and at once at every wait, sync, part switch and stop: each store to the
 // head wakes the encoder from WFE, and a frame makes ~45,000 calls. One wake a call kept the encoder thread busy on a prime core between calls (profile p2: 70 % of its
 // cycles in its own loop: power and heat). Nothing reaches the GPU before a part's submit, which flushes, so the batch only delays when the encoder starts on a call
 static uint64_t g_pub;        // the head published last
-static uint32_t g_batch = 4096;
+static uint32_t g_batch = 8192;
 static uint64_t g_n_total;   // every call recorded, never reset (vka_enc_total: the instanced runs' "nothing recorded in between")
 static inline void rec_done(size_t n) { g_ph += n; g_n_calls++; g_n_total++; if (g_ph - g_pub >= g_batch) { g_pub = g_ph; publish(); } }
 static inline void flush_pub(void) { if (g_pub != g_ph) { g_pub = g_ph; publish(); } }
@@ -434,11 +448,10 @@ static void run(const hdr *h) {
     #undef C
 }
 void vka_perf_thread(int nice);
-// The encoder's tail, stored every DM_VK_ENC_TAIL bytes of calls made (live from the next submission; default 16384; 0 = after every call, as before), and always when it has
-// caught up with the head it read (so vka_enc_sync, which waits for the whole ring, is never held back by it) or while the replay thread sleeps on it. A tail store is a
-// store-release, a full fence and a load: after each of the ~60,000 calls of a heavy frame the fence waited for the driver's stores of that call to drain. The replay thread
-// needs the tail only for room in the 8 MB ring and at its syncs
-static _Atomic uint32_t g_tail_every = 16384;
+// The encoder's tail is published every DM_VK_ENC_TAIL bytes (live from the next submission; default 65536), and immediately when it catches the
+// published head or the producer waits for ring room. The replay thread needs this cursor only for ring capacity and explicit syncs; a 64 KiB publication interval
+// cuts cache-line handoffs and full-fence traffic versus 16 KiB while remaining small relative to the 8 MiB ring. Catch-up and wait paths still publish immediately.
+static _Atomic uint32_t g_tail_every = 65536;
 // Where the encoder's time goes (the pace line, vka_enc_pace): one call in 16 timed by its kind (the virtual counter), and every call counted. Written by the encoder thread only
 static uint64_t g_kn[E_N], g_kt[E_N], g_ktn[E_N];
 static _Atomic int g_enc_tid;
@@ -473,12 +486,18 @@ static void *enc_main(void *arg) {
         while (t != h) {
             const hdr *r = (const hdr *)(g_ring + t % RING);
             if (r->id != E_WRAP) {
-                uint32_t id = r->id < E_N ? r->id : 0; KADD(g_kn, id, 1);
+                uint32_t id = r->id < E_N ? r->id : 0;
+                uint32_t rsz = r->size;
+                uint64_t next = t + rsz;
+                // The consumer walks a sequential command stream. Prefetch the next record while
+                // the driver records this command, hiding ring-memory latency on draw-heavy Mali.
+                if (next < h) __builtin_prefetch(g_ring + next % RING, 0, 3);
+                KADD(g_kn, id, 1);
                 atomic_store_explicit(&g_running, (int)r->id, memory_order_relaxed);
                 if (++samp >= 16) { samp = 0; uint64_t c0 = enc_cnt(); run(r); KADD(g_kt, id, enc_cnt() - c0); KADD(g_ktn, id, 1); } else run(r);
                 atomic_store_explicit(&g_running, -1, memory_order_relaxed);
-            }
-            t += r->size;
+                t = next;
+            } else t += r->size;
             if (t == h || t - tpub >= every || atomic_load_explicit(&g_pwait, memory_order_relaxed)) {
                 tpub = t;
                 atomic_store(&g_tail, t);
@@ -515,11 +534,15 @@ void vka_enc_sync(void) {
 // The replay thread starts recording cb (after vkBeginCommandBuffer): its calls go through the ring when DM_VK_ENC is on
 void vka_enc_start(VkCommandBuffer cb) {
     vka_enc_sync();
+    g_tail_seen = atomic_load_explicit(&g_tail, memory_order_acquire);
     extern int vka_gp_active;
     if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
-    { int bt = VKA_ENV("DM_VK_ENC_BATCH", 4096); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }   // live: from this submission
-    { int us = VKA_ENV("DM_VK_ENC_SPIN", 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
-    { int tb = VKA_ENV("DM_VK_ENC_TAIL", 16384); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
+    int mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
+    // A larger handoff amortizes producer wakeups; the encoder still publishes its tail while consuming the ring.
+    // DM_VK_ENC_BATCH remains an explicit per-device override (including 0 = publish each call).
+    { int bt = VKA_ENV("DM_VK_ENC_BATCH", 8192); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }
+    { int us = VKA_ENV("DM_VK_ENC_SPIN", mali ? 40 : 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    { int tb = VKA_ENV("DM_VK_ENC_TAIL", 65536); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
 }
 // Before vkEndCommandBuffer, a submit, or any other use of the command buffer or its pool: every call made

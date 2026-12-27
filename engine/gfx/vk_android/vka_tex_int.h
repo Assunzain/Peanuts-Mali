@@ -2,6 +2,7 @@
 #ifndef VKA_TEX_INT_H
 #define VKA_TEX_INT_H
 #include "vka.h"
+#include "vka_bc_decode.h"
 #include "vka_poolslot.h"
 #include "../nvn/nvn_gpu.h"
 #include "../tex/nvn_deswizzle.h"
@@ -108,8 +109,9 @@ extern _Thread_local int t_no_wr_stamp;
 void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where);
 void vka_tex_prune_locked(void);
 VkFormat class_twin(VkFormat v, int cls);
-// vka_tex_fmt.c
+// vka_tex_fmt.c / vka_tex_upload.c
 VkFormatFeatureFlags feats(VkFormat f);
+int vka_bc_astc_available(void);
 extern _Thread_local int t_vl_run;
 extern pthread_mutex_t g_vlmu;
 int vl_bytes(VkFormat v);

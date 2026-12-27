@@ -47,7 +47,9 @@ typedef struct {
 } job_t;
 enum { NJOB = 256 };
 static job_t g_q[NJOB]; static uint64_t g_qin, g_qout, g_pres_in, g_pres_out;   // jobs queued / done; presents queued / done
-static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_cv = PTHREAD_COND_INITIALIZER;
+static pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_job_cv = PTHREAD_COND_INITIALIZER;   // worker waits for jobs or CPU-side events
+static pthread_cond_t g_room_cv = PTHREAD_COND_INITIALIZER;  // submitters wait for queue capacity
 static int g_on = -1, g_frames = 1, g_up;
 // The submission being gathered on the game's thread (the host submits under its own lock: one at a time)
 static job_t g_cur; static int g_cur_cap, g_in_sub; static uint64_t g_pend_serial; static int g_pend_origin;
@@ -247,7 +249,7 @@ int vka_worker_cpu_wait(uint64_t fence) {
     vka_qtrace(QT_CPU_WAIT, 0, fence, 0, 1, 0, 0, 0, NULL);
     uint64_t w = atomic_load(&g_cpu_want); while (w < fence && !atomic_compare_exchange_weak(&g_cpu_want, &w, fence)) {}
     vka_gate_cpu_wait(fence);   // a gate before that fence opens if the GPU waits at it with nothing before it (vka_dev.c)
-    pthread_mutex_lock(&g_mu); g_kick = 1; pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu);
+    pthread_mutex_lock(&g_mu); g_kick = 1; pthread_cond_signal(&g_job_cv); pthread_mutex_unlock(&g_mu);
     return 1;
 }
 void vka_worker_cpu_wait_end(int was) {
@@ -298,11 +300,11 @@ static void *worker_main(void *arg) {
         for (;;) {
             if (g_qout != g_qin) { j = g_q[g_qout % NJOB]; have = 1; break; }
             int parked = qon && qs_parked(&g_qs);
-            if (!parked) { pthread_cond_wait(&g_cv, &g_mu); continue; }
+            if (!parked) { pthread_cond_wait(&g_job_cv, &g_mu); continue; }
             if (g_kick) break;
             // Parked with nothing to replay: a word may change through a plain store to mapped pool memory, and the park time runs: looked at every millisecond
             struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl); dl.tv_nsec += 1000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-            pthread_cond_timedwait(&g_cv, &g_mu, &dl);
+            pthread_cond_timedwait(&g_job_cv, &g_mu, &dl);
             break;
         }
         g_kick = 0;
@@ -346,7 +348,7 @@ static void *worker_main(void *arg) {
             if (qon) qs_stats(j.ticket); }
         pthread_mutex_lock(&g_mu);
         g_qout++; if (j.kind == J_PRESENT) g_pres_out++;
-        pthread_cond_broadcast(&g_cv);
+        pthread_cond_broadcast(&g_room_cv);   // queue capacity changed: wake blocked submitters only
         pthread_mutex_unlock(&g_mu);
     }
     return NULL;
@@ -363,10 +365,10 @@ static int up(void) {
 static void push(const job_t *j) {
     uint64_t t0 = wns();
     pthread_mutex_lock(&g_mu);
-    while (g_qin - g_qout >= NJOB || (j->kind == J_PRESENT && g_pres_in - g_pres_out >= (uint64_t)g_frames)) pthread_cond_wait(&g_cv, &g_mu);
+    while (g_qin - g_qout >= NJOB || (j->kind == J_PRESENT && g_pres_in - g_pres_out >= (uint64_t)g_frames)) pthread_cond_wait(&g_room_cv, &g_mu);
     { uint64_t w = wns() - t0; g_room_ns += w; atomic_fetch_add_explicit(&g_room_all, w, memory_order_relaxed); }
     g_q[g_qin % NJOB] = *j; g_qin++; if (j->kind == J_PRESENT) g_pres_in++;
-    pthread_cond_broadcast(&g_cv);
+    pthread_cond_signal(&g_job_cv);   // new job: wake the replay worker only
     pthread_mutex_unlock(&g_mu);
 }
 
@@ -434,7 +436,7 @@ void gpb_queue_wait_fence(uint64_t serial, uint64_t fence) {
 }
 // nvnEventSignal wrote an event word on the CPU: a queue parked on it looks again
 // (a gate on the word opens now, from this thread)
-void gpb_event_cpu_signal(void) { if (g_up <= 0) return; vka_gate_poll(); pthread_mutex_lock(&g_mu); g_kick = 1; pthread_cond_broadcast(&g_cv); pthread_mutex_unlock(&g_mu); }
+void gpb_event_cpu_signal(void) { if (g_up <= 0) return; vka_gate_poll(); pthread_mutex_lock(&g_mu); g_kick = 1; pthread_cond_signal(&g_job_cv); pthread_mutex_unlock(&g_mu); }
 uint64_t gpb_present(const tex_t *t, double period_s, const int crop[4]) {
     if (!up()) { uint64_t f = vka_fp_host(NULL), r = vka_present_inline(t, period_s, crop); vka_fp_back(f); return r; }
     job_t j = {J_PRESENT}; j.ticket = vka_present_reserve(); j.t = *t; j.period = period_s; j.has_crop = crop != NULL; if (crop) memcpy(j.crop, crop, sizeof j.crop);

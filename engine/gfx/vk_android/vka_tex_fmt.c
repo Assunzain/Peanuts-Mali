@@ -74,14 +74,57 @@ int vka_fmt_of(int nf, vka_fmt *o) {
 }
 static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
+    uint8_t bc_dec = VKA_BC_NONE, dec_bpp = 0, dec_astc = 0;
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
+    // BC fallback is needed when the device cannot sample the native block format.
+    if (nf >= 0x41 && nf <= 0x50 && bpb && !(feats(e.vk) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT) && VKA_ENV("DM_VK_BC_DECODE", 1)) {
+        int use_astc = VKA_ENV("DM_VK_BC_ASTC", 1)
+            && (feats(VK_FORMAT_ASTC_4x4_UNORM_BLOCK) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)
+            && (feats(VK_FORMAT_ASTC_4x4_UNORM_BLOCK) & VK_FORMAT_FEATURE_TRANSFER_DST_BIT)
+            && (!e.srgb || (feats(VK_FORMAT_ASTC_4x4_SRGB_BLOCK) & VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))
+            && vka_bc_astc_available();
+        switch (nf) {
+        case 0x41: case 0x45: bc_dec = VKA_BC1_RGB; break;
+        case 0x42: case 0x46: bc_dec = VKA_BC1_RGBA; break;
+        case 0x43: case 0x47: bc_dec = VKA_BC2; break;
+        case 0x44: case 0x48: bc_dec = VKA_BC3; break;
+        case 0x49: bc_dec = VKA_BC4_UNORM; break;
+        case 0x4A: bc_dec = VKA_BC4_SNORM; break;
+        case 0x4B: bc_dec = VKA_BC5_UNORM; break;
+        case 0x4C: bc_dec = VKA_BC5_SNORM; break;
+        case 0x4D: case 0x4E: bc_dec = VKA_BC7; break;
+        case 0x4F: bc_dec = VKA_BC6H_SFLOAT; break;
+        case 0x50: bc_dec = VKA_BC6H_UFLOAT; break;
+        }
+        if (bc_dec) {
+            if (use_astc && bc_dec <= VKA_BC3) {
+                e.vk = VK_FORMAT_ASTC_4x4_UNORM_BLOCK;
+                bw = bh = 4; bpb = 16; dec_astc = 1;
+            } else {
+                switch (bc_dec) {
+                case VKA_BC1_RGB: case VKA_BC1_RGBA: case VKA_BC2: case VKA_BC3: case VKA_BC7:
+                    e.vk = VK_FORMAT_R8G8B8A8_UNORM; dec_bpp = 4; break;
+                case VKA_BC4_UNORM: e.vk = VK_FORMAT_R8_UNORM; dec_bpp = 1; break;
+                case VKA_BC4_SNORM: e.vk = VK_FORMAT_R8_SNORM; dec_bpp = 1; break;
+                case VKA_BC5_UNORM: e.vk = VK_FORMAT_R8G8_UNORM; dec_bpp = 2; break;
+                case VKA_BC5_SNORM: e.vk = VK_FORMAT_R8G8_SNORM; dec_bpp = 2; break;
+                case VKA_BC6H_SFLOAT: case VKA_BC6H_UFLOAT: e.vk = VK_FORMAT_R16G16B16A16_SFLOAT; dec_bpp = 8; break;
+                }
+                bw = bh = 1;
+                bpb = dec_bpp;
+            }
+            static _Atomic int logged_bc;
+            if (!atomic_exchange(&logged_bc, 1))
+                VLOG("BC fallback enabled: BC1/2/3 GPU ASTC 4x4 transcode when supported; BC4/5/6H/7 CPU decode (DM_VK_BC_ASTC=0 forces RGBA8)");
+        }
+    }
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {
         static uint64_t logged[4]; unsigned b = (unsigned)nf & 255;
-        if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan format on this device (VkFormat %d)", nf, e.vk);
+        if (!(__atomic_fetch_or(&logged[b >> 6], 1ull << (b & 63), __ATOMIC_RELAXED) >> (b & 63) & 1)) VRED("NVN format %#x has no Vulkan sampled/upload format on this device (VkFormat %d)", nf, e.vk);
         return 0;
     }
-    *o = (vka_fmt){e.vk, e.srgb ? srgb_twin(e.vk) : e.vk, e.kind, e.srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh};
+    *o = (vka_fmt){e.vk, e.srgb ? srgb_twin(e.vk) : e.vk, e.kind, e.srgb, (uint8_t)bpb, (uint8_t)bw, (uint8_t)bh, bc_dec, dec_bpp, dec_astc};
     return 1;
 }
 

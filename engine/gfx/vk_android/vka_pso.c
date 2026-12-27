@@ -1033,8 +1033,8 @@ static uint64_t mem_avail_mb(void);
 int plat_maps_count(int *max);
 static pthread_mutex_t g_gate_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_gate_cv = PTHREAD_COND_INITIALIZER;
 static vkpg_state g_gate; static _Atomic int g_gate_slots = 1, g_gate_slots_logged; static _Atomic uint64_t g_gate_t, g_gate_frame_wait_ns, g_gate_spec_wait_ns;
-// DM_VK_PSO_SLOTS's default: 1 on Turnip (driverID), 4 elsewhere (vka_psogate.h vkpg_cap_default)
-static int gate_cap(void) { return VKA_ENV("DM_VK_PSO_SLOTS", vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP)); }
+// DM_VK_PSO_SLOTS default: 1 on Turnip, 2 on PanVK, 4 elsewhere; memory/maps headroom can lower it.
+static int gate_cap(void) { return VKA_ENV("DM_VK_PSO_SLOTS", V.driver_id == VK_DRIVER_ID_MESA_PANVK ? 2 : vkpg_cap_default(V.driver_id == VK_DRIVER_ID_MESA_TURNIP)); }
 static int gate_slots(void) {
     uint64_t t = now_ns(), last = atomic_load(&g_gate_t);
     if ((!last || t - last >= 500000000ull) && atomic_compare_exchange_strong(&g_gate_t, &last, t)) {
@@ -1047,11 +1047,68 @@ static int gate_slots(void) {
     }
     return atomic_load(&g_gate_slots);
 }
+// DM_VK_THERMAL_BG_C (restart; default 0/off): at or above this Celsius threshold, pause and
+// serialize background shader/PSO compiles. Only CPU/SOC/GPU/TSENS/MTK thermal zones are sampled;
+// unreadable or unavailable sensors report 0 C and do not throttle. Never gates frame-critical compiles.
+static int pso_thermal_hot(int *out_c, int *out_thr) {
+    int thr = VKA_ENV("DM_VK_THERMAL_BG_C", 0);
+    if (out_thr) *out_thr = thr;
+    if (thr <= 0) { if (out_c) *out_c = 0; return 0; }
+    static _Atomic uint64_t g_last_ns;
+    static _Atomic int g_cached_c;
+    uint64_t t = now_ns(), last = atomic_load_explicit(&g_last_ns, memory_order_relaxed);
+    if (!last || t - last >= 2000000000ull) {
+        if (atomic_compare_exchange_strong(&g_last_ns, &last, t)) {
+            int max_c = 0;
+            DIR *d = opendir("/sys/class/thermal");
+            if (d) {
+                struct dirent *de;
+                while ((de = readdir(d))) {
+                    if (strncmp(de->d_name, "thermal_zone", 12)) continue;
+                    char tp_path[128], tv_path[128], type[64] = {0}, val[32] = {0};
+                    snprintf(tp_path, sizeof tp_path, "/sys/class/thermal/%s/type", de->d_name);
+                    int fd = open(tp_path, O_RDONLY | O_CLOEXEC);
+                    if (fd >= 0) {
+                        ssize_t nr = read(fd, type, sizeof type - 1); close(fd);
+                        if (nr > 0) type[nr] = 0;
+                    }
+                    for (char *q = type; *q; q++) if (*q >= 'A' && *q <= 'Z') *q += 32;
+                    if (!strstr(type, "cpu") && !strstr(type, "soc") && !strstr(type, "gpu") &&
+                        !strstr(type, "tsens") && !strstr(type, "mtkts")) continue;
+                    snprintf(tv_path, sizeof tv_path, "/sys/class/thermal/%s/temp", de->d_name);
+                    fd = open(tv_path, O_RDONLY | O_CLOEXEC);
+                    if (fd >= 0) {
+                        ssize_t nr = read(fd, val, sizeof val - 1); close(fd);
+                        if (nr > 0) {
+                            val[nr] = 0; long raw = strtol(val, NULL, 10);
+                            int c = (raw > 1000) ? (int)(raw / 1000) : (int)raw;
+                            if (c > 0 && c <= 130 && c > max_c) max_c = c;
+                        }
+                    }
+                }
+                closedir(d);
+            }
+            atomic_store_explicit(&g_cached_c, max_c, memory_order_relaxed);
+        }
+    }
+    int cur = atomic_load_explicit(&g_cached_c, memory_order_relaxed);
+    if (out_c) *out_c = cur;
+    return cur >= thr;
+}
 // frame: a compile a draw waits for (an asynchronous thread's); heavy: its shader is in the .heavy list. Returns the token gate_leave takes (-1: not gated)
 static int gate_enter(int frame, int heavy) {
+    if (!frame && pso_thermal_hot(NULL, NULL)) {
+        static _Atomic int therm_logged;
+        if (!atomic_exchange(&therm_logged, 1)) {
+            int tc = 0, thr = 0; pso_thermal_hot(&tc, &thr);
+            VLOG("thermal guard: SoC %d C >= %d C, throttling background shader compiles (DM_VK_THERMAL_BG_C)", tc, thr);
+        }
+        usleep(50000);
+    }
     uint64_t t0 = now_ns(); int waited = 0;
     for (;;) {
         int slots = gate_slots();   // (outside the lock: a refresh reads /proc/self/maps)
+        if (!frame && pso_thermal_hot(NULL, NULL) && slots > 1) slots = 1;
         pthread_mutex_lock(&g_gate_mu);
         vkpg_state o = g_gate;   // the others: this thread's own wait left out
         if (waited) { if (frame) { if (heavy) o.frame_heavy_wait--; else o.frame_wait--; } else { if (heavy) o.spec_heavy_wait--; else o.spec_wait--; } }
@@ -1094,7 +1151,7 @@ static opt_job *g_opt_head, **g_opt_tail = &g_opt_head; static pthread_mutex_t g
 static _Atomic uint64_t g_opt_waiting;   // _Atomic so pf_main yields to opt_main
 static _Atomic int g_as_depth;   // the asynchronous queue's depth (defined with the queue, below), for opt_main
 static void *opt_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-psopt"); vka_fp_host("vk-psopt");
+    (void)a; pthread_setname_np(pthread_self(), "vk-psopt"); vka_fp_host("vk-psopt"); vka_cpu_pin_bg();
     // Under the game's threads, as the prewarm and asynchronous threads: nothing waits for an optimized pipeline (its linked one draws meanwhile). Before 2026-11-10 it kept
     // the priority of the thread that queued its first job: nice 10 when that was an asynchronous thread, but the replay thread's -8 without DM_VK_PSO_ASYNC (the default),
     // so every optimized compile (60-130 ms each on Turnip) competed with the recording and the game's threads for a core
@@ -1582,7 +1639,7 @@ static void sw_tf_make(uint32_t t) {
 }
 
 static void *pw_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-prewarm"); vka_fp_host("vk-prewarm");
+    (void)a; pthread_setname_np(pthread_self(), "vk-prewarm"); vka_fp_host("vk-prewarm"); vka_cpu_pin_bg();
     setpriority(PRIO_PROCESS, 0, 10);   // this thread (Linux: per-thread nice), under the game's threads
     // wait for the starter to publish how many threads it created.
     pthread_mutex_lock(&g_pw_start_mu); pthread_mutex_unlock(&g_pw_start_mu);
@@ -1818,7 +1875,7 @@ static void cs_build(gval *g, vka_shader *cs, const vka_layout *lay, VkShaderMod
 typedef struct { vka_shader *sh; uint64_t cost; } cw_item;
 static int cw_cmp(const void *a, const void *b) { uint64_t x = ((const cw_item *)a)->cost, y = ((const cw_item *)b)->cost; return x < y ? -1 : x > y; }
 static void *cw_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-cswarm"); vka_fp_host("vk-cswarm");
+    (void)a; pthread_setname_np(pthread_self(), "vk-cswarm"); vka_fp_host("vk-cswarm"); vka_cpu_pin_bg();
     setpriority(PRIO_PROCESS, 0, 10);
     while (atomic_load(&g_pw_running) > 0 || atomic_load(&g_pp_busy)) usleep(200000);   // the prewarm list and pp_prepare first (its compute records are what the game met; the startup wait is theirs)
     int cap = (int)VKA_ENV_OPT("DM_VK_CS_WARM", "max", 256); if (cap < 1) return NULL;
@@ -1864,7 +1921,7 @@ static void cw_start(void) {
 }
 
 static void *as_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-psoasync"); vka_fp_host("vk-psoasync");
+    (void)a; pthread_setname_np(pthread_self(), "vk-psoasync"); vka_fp_host("vk-psoasync"); vka_cpu_pin_bg();
     setpriority(PRIO_PROCESS, 0, 10);   // under the game's threads, as the prewarm threads: no frame waits for these builds (their draws are skipped instead)
     for (;;) {
         pause_point();
@@ -2301,7 +2358,7 @@ static void pg_open(void) {
     (void)!pwrite(g_pg_fd, &f, sizeof f, 0);
 }
 static void *pp_main(void *a) {
-    int me = (int)(intptr_t)a; char nm[16]; snprintf(nm, sizeof nm, "vk-psoprep%d", me); pthread_setname_np(pthread_self(), nm); vka_fp_host("vk-psoprep");
+    int me = (int)(intptr_t)a; char nm[16]; snprintf(nm, sizeof nm, "vk-psoprep%d", me); pthread_setname_np(pthread_self(), nm); vka_fp_host("vk-psoprep"); vka_cpu_pin_bg();
     for (;;) {
         uint32_t i = atomic_fetch_add(&g_pp_next, 1);
         if (i < g_pp_total && !atomic_load(&g_pp_skip) && !atomic_load(&g_pg_lowmem) && vkpg_low_mem(mem_avail_mb(), g_pg_floor)) {
@@ -2432,7 +2489,7 @@ static void pf_pace_sleep(uint64_t sl_us) {
     }
 }
 static void *pf_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-psopre"); vka_fp_host("vk-psopre");
+    (void)a; pthread_setname_np(pthread_self(), "vk-psopre"); vka_fp_host("vk-psopre"); vka_cpu_pin_bg();
     setpriority(PRIO_PROCESS, 0, 10);
     for (;;) {
         pause_point();
@@ -2768,7 +2825,7 @@ static kmap g_cs = {.klen = sizeof(ckey)};
 // and one waiting 16.6 s in its first battle without a seed (2026-11-21). The lane waits while the phone has less than DM_VK_CS_LANE mem=<MiB> (default 1024) available
 static as_job *g_cq_head; static pthread_mutex_t g_cq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_cq_cv = PTHREAD_COND_INITIALIZER;
 static void *cq_main(void *a) {
-    (void)a; pthread_setname_np(pthread_self(), "vk-cslane"); vka_fp_host("vk-cslane");
+    (void)a; pthread_setname_np(pthread_self(), "vk-cslane"); vka_fp_host("vk-cslane"); vka_cpu_pin_bg();
     setpriority(PRIO_PROCESS, 0, 10);
     uint32_t mem_mb = (uint32_t)VKA_ENV_OPT("DM_VK_CS_LANE", "mem", 1024);
     for (;;) {

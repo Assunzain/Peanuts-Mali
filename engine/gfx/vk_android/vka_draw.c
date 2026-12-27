@@ -105,7 +105,7 @@ void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     drv_memo_reset();   // the last submission's scratch spans go with its fence
     tbc_reset();   // so do the copies of read-only texel buffers (tbuf_view)
     if ((g_tbs_on = VKA_ENV("DM_VK_TBUF_STATIC", 1) != 0)) g_tbs_sub++;   // static texel buffers look at each range once a submission (tbuf_static); live, from this submission
-    g_prof_all = VKA_ENV("DM_VK_PROF", 0) != 0; g_prof = g_prof_all; g_prof_every = VKA_ENV("DM_VK_PACE_LOG", 5000) > 0 ? VKA_ENV("DM_VK_PACE_PROF", 16) : 0; g_dyn_filter = VKA_ENV("DM_VK_DYN_FILTER", !V.qcom_old); g_pass_keep = VKA_ENV("DM_VK_PASS_KEEP", 1); g_vb_filter = VKA_ENV("DM_VK_VB_FILTER", 1); g_inst_on = VKA_ENV("DM_VK_INSTANCE", 0);   // live: from this submission; !V.qcom_old
+    g_prof_all = VKA_ENV("DM_VK_PROF", 0) != 0; g_prof = g_prof_all; g_prof_every = VKA_ENV("DM_VK_PACE_LOG", 5000) > 0 ? VKA_ENV("DM_VK_PACE_PROF", 16) : 0; g_dyn_filter = VKA_ENV("DM_VK_DYN_FILTER", !V.qcom_old); g_pass_keep = VKA_ENV("DM_VK_PASS_KEEP", 1); g_vb_filter = VKA_ENV("DM_VK_VB_FILTER", 1); g_inst_on = VKA_ENV("DM_VK_INSTANCE", V.props.vendorID == 0x13B5);   // live: opt-out with 0; default on for ARM Mali, opt-in elsewhere; guarded by icand capability/state checks
     g_vin_skip = VKA_ENV("DM_VK_VIN_SKIP", 1);
     g_vattr_clear = VKA_ENV("DM_VK_VATTR_CLEAR", 1);
     for (int i = 0; i < g_ndp[g_slot]; i++) vk.vkResetDescriptorPool(V.dev, g_dp[g_slot][i], 0);   // the slot's last submission is done (gpb_sub_begin waited for it)
@@ -153,6 +153,7 @@ static struct {
     int oqsys;                                           // a draw of the pass announced the feedback loop for an occlusion query (DM_VK_OQ_SYSMEM, vka_oqsys.h)
     struct { vka_img *im, *sh; uint32_t lv, l0, nl, bw, bh; VkBuffer zb; VkDeviceSize zo; } bc[8]; int nbc;   // block-compressed targets drawn through their shadows (bcrt_attach), copied back at the pass end   // zb is the staging buffer of a depth texture drawn through a colour view (zrt_attach)
     int rsc; float rsf;                                  // its targets are scaled images (DM_RES_SCALE, vka_rp_rs), and the factor (1.0 when not): viewports and scissors are scaled by it
+    uint8_t dup_null;                                   // Mali duplicate colour slots omitted from this pass; split before a later draw writes one
 } R;
 // Inline uniform updates (OP_UPDATE_UB) that came with a render pass open (DM_VK_UB_DEFER, default 1): Vulkan forbids vkCmdCopyBuffer inside a rendering pass, and ending the
 // pass for each update split Splatoon Raiders' 6400x6400 ink-map occlusion-query pass 150-1,550 times a frame (7 inline updates per query). While R.on is open, the updates are
@@ -366,6 +367,9 @@ void vka_rp_zstats(char *b, size_t n) {
 void vka_rp_note_ts(void) { if (R.on && R.df) g_zs.nts++; if (g_zlog_pass && zlog_room()) VLOG("zlog timestamp inside pass %llu", (unsigned long long)vka_n_rp); }
 // Game barriers (OP_BARRIER) that came with a pass open: taken inside it (DM_VK_BAR_KEEP), ended it at once, ended it later at a draw that needed it (bar_hazard)
 static uint64_t g_bar_in, g_bar_kept, g_bar_late;
+// M11C: Mali render-pass duplicate attachment workaround counters (opt-in; default off).
+static _Atomic uint64_t g_mali_dup_passes, g_mali_dup_slots, g_mali_dup_dropped, g_mali_dup_both_active, g_mali_dup_neither_active, g_mali_dup_split;
+static int mali_pass_dup_null_on(void) { return VKA_ENV("DM_VK_MALI_PASS_DUP_NULL", 0) != 0; }
 int vka_rp_on(void) { return R.on; }
 void vka_rp_end(void) {
     vka_rcg_close();   // DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
@@ -578,6 +582,32 @@ static uint8_t draw_rast_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dsta
     for (int i = 0; i < 8; i++) if ((fo >> i & 1) && ((d->chmask.mask >> (4 * i)) & 0xf) && sh[1]->fcomp[i]) m |= (uint8_t)(1u << i);
     return m;
 }
+static void mali_dup_note(VkRenderingAttachmentInfo ca[8], const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], int n) {
+    if (!mali_pass_dup_null_on()) return;
+    uint8_t writes = draw_rast_colors(sh, d);
+    int counted = 0;
+    for (int i = 1; i < n; i++) {
+        if (!ca[i].imageView) continue;
+        for (int j = 0; j < i; j++) {
+            if (!ca[j].imageView || ca[j].imageView != ca[i].imageView) continue;
+            if (!counted) { atomic_fetch_add_explicit(&g_mali_dup_passes, 1, memory_order_relaxed); counted = 1; }
+            atomic_fetch_add_explicit(&g_mali_dup_slots, 1, memory_order_relaxed);
+            uint8_t wi = (uint8_t)((writes >> i) & 1u), wj = (uint8_t)((writes >> j) & 1u);
+            if (wi && wj) {
+                atomic_fetch_add_explicit(&g_mali_dup_both_active, 1, memory_order_relaxed);
+                continue;
+            }
+            if (!wi && !wj) atomic_fetch_add_explicit(&g_mali_dup_neither_active, 1, memory_order_relaxed);
+            int drop = wj ? i : (!wi && !wj ? i : j);
+            ca[drop].imageView = VK_NULL_HANDLE;
+            R.cf[drop] = VK_FORMAT_UNDEFINED;
+            R.ckind[drop] = 0;
+            R.dup_null |= (uint8_t)(1u << drop);
+            atomic_fetch_add_explicit(&g_mali_dup_dropped, 1, memory_order_relaxed);
+            if (drop == i) break;
+        }
+    }
+}
 static uint8_t draw_img_alias_colors(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d, vka_img *const catt[8], int n);   // (below, after g_wk)
 static int walk_has_rw_img(void);   // (below, after g_wk)
 static int rp_keeps_color_store(uint8_t rmask, uint8_t img_mask) {
@@ -652,6 +682,7 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
         vka_img_color_written_nobc(im, lv);   // BC alias sync queued at vka_rp_end with the pass's dirty write rect
     }
     R.ncolor = (uint32_t)n;
+    mali_dup_note(ca, d, sh, n);
     VkRenderingAttachmentInfo *dp = NULL, *sp = NULL;
     if (has_rt && rt->depth) {
         vka_img *im = vka_tex_get(rt->depth, g_cb);
@@ -2043,6 +2074,67 @@ static void set_no_nulls(void) {
         }
     }
 }
+// Serialize ordinary descriptor writes into the encoder queue. Descriptor-set allocation stays on replay:
+// its handle is needed immediately; the following bind is already ordered in the same encoder ring.
+static int enc_desc_is_img(VkDescriptorType t) {
+    return t == VK_DESCRIPTOR_TYPE_SAMPLER || t == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
+           t == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE || t == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
+           t == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
+}
+static int enc_desc_is_texel(VkDescriptorType t) {
+    return t == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || t == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER;
+}
+typedef struct { uint32_t n; size_t data_off; } enc_desc_update;
+static void enc_desc_update_run(const void *arg) {
+    const uint8_t *b = arg; const enc_desc_update *h = (const enc_desc_update *)b;
+    const VkWriteDescriptorSet *src = (const VkWriteDescriptorSet *)(b + sizeof *h);
+    const size_t *off = (const size_t *)(src + h->n);
+    const uint8_t *data = b + h->data_off;
+    static VkWriteDescriptorSet w[VKA_DESC_MAX]; // single encoder consumer; no per-update allocation
+    if (h->n > VKA_DESC_MAX) { VRED_ONCE("descriptor encoder update: write count %u exceeds limit", h->n); return; }
+    memcpy(w, src, (size_t)h->n * sizeof *w);
+    for (uint32_t i = 0; i < h->n; i++) if (off[i]) {
+        const void *p = data + off[i] - 1;
+        if (enc_desc_is_img(w[i].descriptorType)) w[i].pImageInfo = p;
+        else if (enc_desc_is_texel(w[i].descriptorType)) w[i].pTexelBufferView = p;
+        else w[i].pBufferInfo = p;
+    }
+    vk.vkUpdateDescriptorSets(V.dev, h->n, w, 0, NULL);
+}
+static int sets_update_encoder(uint32_t n, const VkWriteDescriptorSet *w) {
+    int mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
+    if (!mali || !VKA_ENV("DM_VK_MALI_ENC_DESC_SET", 1) || !n || n > VKA_DESC_MAX || !vka_enc_on()) return 0;
+    size_t head = sizeof(enc_desc_update) + (size_t)n * sizeof *w + (size_t)n * sizeof(size_t);
+    head = (head + 7) & ~(size_t)7;
+    size_t total = head;
+    for (uint32_t i = 0; i < n; i++) {
+        if (w[i].pNext) return 0; // chained descriptor payloads retain the synchronous path
+        size_t bytes = (size_t)w[i].descriptorCount * (enc_desc_is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
+                       enc_desc_is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
+        const void *p = enc_desc_is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
+                        enc_desc_is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
+        if (bytes && !p) return 0;
+        total += (bytes + 7) & ~(size_t)7;
+    }
+    uint8_t *buf = calloc(1, total);
+    if (!buf) return 0;
+    enc_desc_update *h = (enc_desc_update *)buf; h->n = n; h->data_off = head;
+    VkWriteDescriptorSet *ww = (VkWriteDescriptorSet *)(buf + sizeof *h);
+    size_t *off = (size_t *)(ww + n);
+    memcpy(ww, w, (size_t)n * sizeof *w);
+    size_t at = head;
+    for (uint32_t i = 0; i < n; i++) {
+        size_t bytes = (size_t)w[i].descriptorCount * (enc_desc_is_img(w[i].descriptorType) ? sizeof(VkDescriptorImageInfo) :
+                       enc_desc_is_texel(w[i].descriptorType) ? sizeof(VkBufferView) : sizeof(VkDescriptorBufferInfo));
+        const void *p = enc_desc_is_img(w[i].descriptorType) ? (const void *)w[i].pImageInfo :
+                        enc_desc_is_texel(w[i].descriptorType) ? (const void *)w[i].pTexelBufferView : (const void *)w[i].pBufferInfo;
+        if (bytes) { off[i] = at - head + 1; memcpy(buf + at, p, bytes); at += (bytes + 7) & ~(size_t)7; }
+        ww[i].pImageInfo = NULL; ww[i].pBufferInfo = NULL; ww[i].pTexelBufferView = NULL;
+    }
+    int queued = vka_enc_call(enc_desc_update_run, buf, total);
+    free(buf);
+    return queued;
+}
 // The writes of g_w bound: pushed (only what changed since the last push) or as a set, and the texture pool set
 static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool) {
     uint64_t t2_ = g_prof ? cntvct() : 0;
@@ -2054,7 +2146,7 @@ static int sets_push(const vka_layout *lay, VkPipelineBindPoint bp, int any_pool
         VkDescriptorSet set = set_alloc(lay->set0); if (!set) return 0;
         for (uint32_t i = 0; i < g_w.n; i++) g_w.w[i].dstSet = set;
         set_no_nulls();
-        if (g_w.n) vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL);
+        if (g_w.n && !sets_update_encoder(g_w.n, g_w.w)) { vka_enc_sync(); vk.vkUpdateDescriptorSets(V.dev, g_w.n, g_w.w, 0, NULL); }
         vk.vkCmdBindDescriptorSets(g_cb, bp, lay->layout, 0, 1, &set, 0, NULL);
     }
     if (g_prof) g_ps[2] += cntvct() - t2_;
@@ -2502,7 +2594,7 @@ void vka_dyn_invalidate(void) { DY.valid = 0; VB.valid = 0; VBC.valid = 0; IB.va
 // submission. A draw joins only when nothing was recorded since the run's last one (the encoder's call count): anything else closes the run and the draw is drawn alone.
 // Variants are rewritten from the library's SPIR-V when a run first asks for them; a pair without both is never instanced. DM_VK_INSTANCE=1 turns the runs on (live; off by default)
 uint64_t vka_enc_total(void); int vka_enc_on(void);
-enum { INST_LOC = 30, INST_BIND = 31, INST_CAP = 256 };
+enum { INST_LOC = 30, INST_BIND = 31, INST_CAP = 512 };
 typedef struct { uint32_t binding, type; uint64_t a, b, c; } ikw;   // a write as compared: buffer, offset, range / sampler, view, layout
 typedef struct {
     int valid; VkPipeline p; VkBuffer ib; VkDeviceSize io; VkIndexType it; uint32_t cnt; int32_t bv; uint64_t mark; vka_gmem_gen_t mem_gen;   // bounded draw ranges + pair gen
@@ -2514,6 +2606,10 @@ static struct { int open; isnap base; VkPipeline ipipe; uint32_t wv, wp; VkDevic
     // the fast join (inst_fast): the moved block's uniform slots and their addresses at the run's first draw, the state generation, the draw's own records
     int fast, iv, ip; vka_range uv, up; uint32_t gen; uint64_t ibuf; int32_t prim, itype; int has_rt, has_sc; p_set_rt rt; p_scissor sc; } RUN;
 static uint64_t g_inst_runs, g_inst_joined, g_inst_falls, g_inst_fast;
+enum { IREJ_MESH, IREJ_NON_INDEXED, IREJ_INDIRECT, IREJ_EXPANDED, IREJ_MULTI_INSTANCE,
+       IREJ_BASE_INSTANCE, IREJ_SHADER_STAGES, IREJ_RASTER, IREJ_VERTEX_INPUT, IREJ_RETYPE,
+       IREJ_LAYOUT, IREJ_ENCODER, IREJ_INDEX_RANGE, IREJ_N };
+static uint64_t g_inst_rej[IREJ_N], g_inst_seen, g_inst_eligible, g_inst_snapshots, g_inst_start_checks, g_inst_start_same, g_inst_start_desc;
 static int inst_snap(isnap *s, VkPipeline p, VkBuffer ib, VkDeviceSize io, VkIndexType it, const p_draw_idx *di, const vka_dstate *d) {
     if (g_w.n > 64) return s->valid = 0;
     s->mem_gen = vka_gmem_gen();   // bounded draw ranges + pair gen
@@ -2568,7 +2664,7 @@ static vka_shader *inst_variant_make(vka_shader *s, uint32_t binding);
 // The frame path and the prewarm threads (instanced variants in the prewarm list: vka_inst_variant) share the cache, so one variant is made once
 static pthread_mutex_t g_ivmu = PTHREAD_MUTEX_INITIALIZER;
 static vka_shader *inst_variant(vka_shader *s, uint32_t binding) { pthread_mutex_lock(&g_ivmu); vka_shader *v = inst_variant_make(s, binding); pthread_mutex_unlock(&g_ivmu); return v; }
-vka_shader *vka_inst_variant(vka_shader *s, uint32_t binding) { return VKA_ENV("DM_VK_INSTANCE", 0) ? inst_variant(s, binding) : NULL; }
+vka_shader *vka_inst_variant(vka_shader *s, uint32_t binding) { return VKA_ENV("DM_VK_INSTANCE", V.props.vendorID == 0x13B5) ? inst_variant(s, binding) : NULL; }
 static vka_shader *inst_variant_make(vka_shader *s, uint32_t binding) {
     static struct { uint64_t key; uint32_t binding; vka_shader *v; } cache[128]; static int ncache;
     for (int i = 0; i < ncache; i++) if (cache[i].key == s->key && cache[i].binding == binding) return cache[i].v;
@@ -2649,10 +2745,8 @@ void vka_draw_prof(char *b, size_t n, double draws) {
     if (o < n) o += snprintf(b + o, n - o, "; pushes %.0f%% skipped as the last one", g_pd_skip + g_pd_push ? 100.0 * g_pd_skip / (double)(g_pd_skip + g_pd_push) : 0.0);
     g_pd_skip = g_pd_push = 0;
     if (o < n) o += snprintf(b + o, n - o, "; sets: walk %.2f, writes %.2f (driver segments %.2f, %.1f images %.2f), push %.2f", d.ps[0] * us, d.ps[1] * us, d.ps[3] * us, d.ps[5] / (double)d.n, d.ps[4] * us, d.ps[2] * us);
-    if (g_inst_on && o < n) o += snprintf(b + o, n - o, "; instanced runs %llu (%.1f draws joined each, %.0f%% of them without the walk), %llu fell back to single draws",
-                                          (unsigned long long)g_inst_runs, g_inst_runs ? (double)g_inst_joined / (double)g_inst_runs : 0.0,
-                                          g_inst_joined ? 100.0 * (double)g_inst_fast / (double)g_inst_joined : 0.0, (unsigned long long)g_inst_falls);
-    g_inst_runs = g_inst_joined = g_inst_fast = g_inst_falls = 0;
+    // Instancing counters are emitted and reset by vka_draw_pace only.
+
 }
 // The pace line's view of the draw path (vka_perf.c pace_tick, on the recording thread): the timed draws' mean per draw (us) and by phase, and the shortcuts' shares.
 // *draw_us: the mean whole time of a draw (0: none timed)
@@ -2671,6 +2765,24 @@ void vka_draw_pace(char *b, size_t n, double *draw_us) {
     }
     if (o < n) o += (size_t)snprintf(b + o, n - o, "%svertex input kept %.0f %% (DM_VK_VIN_SKIP), vertex buffers kept %.0f %%, driver segments %.0f %% by their inputs (DM_VK_DRV_STAMP) of %.0f %% bound again",
                                       o ? "; " : "", vk + vb ? 100.0 * vk / (double)(vk + vb) : 0.0, bk + bb ? 100.0 * bk / (double)(bk + bb) : 0.0, dh ? 100.0 * ds / (double)dh : 0.0, dh + dm ? 100.0 * dh / (double)(dh + dm) : 0.0);
+    if (g_inst_on && o < n) {
+        o += (size_t)snprintf(b + o, n - o,
+            "; inst runs %llu joined %llu fast %llu fallback %llu; candidates %llu/%llu snapshots %llu start %llu same %llu desc %llu; reject mesh/non-indexed/indirect/expanded/instances/base/shader/raster/vin/retype/layout/encoder/index %llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu/%llu",
+            (unsigned long long)g_inst_runs, (unsigned long long)g_inst_joined, (unsigned long long)g_inst_fast,
+            (unsigned long long)g_inst_falls, (unsigned long long)g_inst_eligible, (unsigned long long)g_inst_seen,
+            (unsigned long long)g_inst_snapshots, (unsigned long long)g_inst_start_checks,
+            (unsigned long long)g_inst_start_same, (unsigned long long)g_inst_start_desc,
+            (unsigned long long)g_inst_rej[IREJ_MESH], (unsigned long long)g_inst_rej[IREJ_NON_INDEXED],
+            (unsigned long long)g_inst_rej[IREJ_INDIRECT], (unsigned long long)g_inst_rej[IREJ_EXPANDED],
+            (unsigned long long)g_inst_rej[IREJ_MULTI_INSTANCE], (unsigned long long)g_inst_rej[IREJ_BASE_INSTANCE],
+            (unsigned long long)g_inst_rej[IREJ_SHADER_STAGES], (unsigned long long)g_inst_rej[IREJ_RASTER],
+            (unsigned long long)g_inst_rej[IREJ_VERTEX_INPUT], (unsigned long long)g_inst_rej[IREJ_RETYPE],
+            (unsigned long long)g_inst_rej[IREJ_LAYOUT], (unsigned long long)g_inst_rej[IREJ_ENCODER],
+            (unsigned long long)g_inst_rej[IREJ_INDEX_RANGE]);
+        g_inst_runs = g_inst_joined = g_inst_falls = g_inst_fast = 0;
+        g_inst_seen = g_inst_eligible = g_inst_snapshots = g_inst_start_checks = g_inst_start_same = g_inst_start_desc = 0;
+        memset(g_inst_rej, 0, sizeof g_inst_rej);
+    }
 }
 #include "vka_memu_draw.inc"
 static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_scissor *sc, int has_sc, const p_draw *dw, const p_draw_idx *di);
@@ -3165,6 +3277,14 @@ DRAW_STEP int draw_pass_prepare(draw_st *c) {
     if (R.on && UB.q.n && ub_hazard(d, sh, mesh, dw, di, mdi_n, mdi_st)) vka_rp_end();   // bounded draw ranges
     // reuse the attachment comparison and depth scan if the pass stays open
     int same_targets = R.on && rt_same(rt, has_rt, &R.rt, R.has_rt);
+    if (same_targets && R.dup_null && !d->rast_discard && sh[1] && sh[1]->e) {
+        uint32_t writes = draw_rast_colors(sh, d);
+        if (writes & R.dup_null) {
+            atomic_fetch_add_explicit(&g_mali_dup_split, 1, memory_order_relaxed);
+            vka_rp_end();
+            same_targets = 0;
+        }
+    }
     uint64_t depth_checked_pass = UINT64_MAX;
     if (same_targets && (R.df || R.sf)) {
         int ds = 0;
@@ -3311,6 +3431,20 @@ DRAW_STEP int draw_bind(draw_st *c) {
     int icand = g_inst_on && !mesh && di && !di->ind && !expand && di->instances <= 1 && d->b.base_instance == 0 && sh[1] && !sh[2] && !sh[3] && !sh[4] && !d->rast_discard && !tfc /* a capture is drawn alone */
                 && V.vin_dyn && !VI.instance_stream && V.max_vin_bindings > INST_BIND && V.props.limits.maxVertexInputAttributes > INST_LOC   // bounded draw ranges
                 && !(k->vin_u | k->vin_s) && k->fs_variant == DMSH_VK_MOD_BASE && lay->push && vka_enc_on() && inst_ib(di, &i_ib, &i_io, &i_it);
+    if (g_inst_on) {
+        g_inst_seen++;
+        if (icand) g_inst_eligible++;
+        else {
+            int why = mesh ? IREJ_MESH : !di ? IREJ_NON_INDEXED : di->ind ? IREJ_INDIRECT :
+                expand ? IREJ_EXPANDED : di->instances > 1 ? IREJ_MULTI_INSTANCE :
+                d->b.base_instance != 0 ? IREJ_BASE_INSTANCE : (!sh[1] || sh[2] || sh[3] || sh[4]) ? IREJ_SHADER_STAGES :
+                (d->rast_discard || tfc) ? IREJ_RASTER :
+                (!V.vin_dyn || VI.instance_stream || V.max_vin_bindings <= INST_BIND || V.props.limits.maxVertexInputAttributes <= INST_LOC) ? IREJ_VERTEX_INPUT :
+                ((k->vin_u | k->vin_s) || k->fs_variant != DMSH_VK_MOD_BASE) ? IREJ_RETYPE :
+                !lay->push ? IREJ_LAYOUT : !vka_enc_on() ? IREJ_ENCODER : IREJ_INDEX_RANGE;
+            if (why < IREJ_N) g_inst_rej[why]++;
+        }
+    }
     int ijoin = icand && RUN.open && p == RUN.base.p && DY.valid && DY.pipe == RUN.ipipe && vka_enc_total() == RUN.mark && inst_same_draw(&RUN.base, i_ib, i_io, i_it, di, d);
     if (!ijoin) {
         if (RUN.open) inst_close();
@@ -3333,8 +3467,11 @@ DRAW_STEP int draw_bind(draw_st *c) {
                 if (!sets_push(lay, VK_PIPELINE_BIND_POINT_GRAPHICS, g_dry_pool)) { g_skipped++; return 0; }
             }
         } else {   // a run from the last draw drawn alone: the same draw with the object block moved
-            istart = !g_dry_pool && p == g_ia.p && DY.pipe == p && vka_enc_total() == g_ia.mark && inst_same_draw(&g_ia, i_ib, i_io, i_it, di, d)
-                     && inst_cmp(&g_ia, &i_wv, &i_wp, &i_d, 0) == 2 && !(VI.zero && VI.zb == INST_BIND) && VI.nb < 33 && VI.na < 32;
+            int start_same = !g_dry_pool && p == g_ia.p && DY.pipe == p && vka_enc_total() == g_ia.mark && inst_same_draw(&g_ia, i_ib, i_io, i_it, di, d);
+            if (g_inst_on) { g_inst_start_checks++; if (start_same) g_inst_start_same++; }
+            int start_desc = start_same && inst_cmp(&g_ia, &i_wv, &i_wp, &i_d, 0) == 2;
+            if (g_inst_on && start_desc) g_inst_start_desc++;
+            istart = start_desc && !(VI.zero && VI.zb == INST_BIND) && VI.nb < 33 && VI.na < 32;
             vka_shader *vv = istart ? inst_variant(sh[0], g_w.w[i_wv].dstBinding) : NULL, *vp = vv ? inst_variant(sh[1], g_w.w[i_wp].dstBinding) : NULL;
             VkPipeline ip = VK_NULL_HANDLE; VkDeviceSize wv = 0, wp = 0;
             if (vp) { vka_shader *ishv[VKA_NSTAGE]; memcpy(ishv, sh, sizeof ishv); ishv[0] = vv; ishv[1] = vp; ip = vka_gfx_pipeline(ishv, lay, k); }
@@ -3655,7 +3792,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
         } else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDrawIndexed(g_cb, (uint32_t)di->count, inst, 0, di->base_vertex, binst); if (tfc) vka_tf_end(g_cb); }   // tfc: the transform feedback capture around it (vka_tf.c)
     }
     g_draws++;
-    if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) g_ia.mark = vka_enc_total(); } else g_ia.valid = 0;   // a run may start from this draw
+    if (icand && !istart && !RUN.open) { if (inst_snap(&g_ia, p, i_ib, i_io, i_it, di, d)) { g_ia.mark = vka_enc_total(); g_inst_snapshots++; } } else g_ia.valid = 0;   // a run may start from this draw
     PT(8);
     if (vka_nan_on() >= 2 && vka_nan_split(R.cim, R.nci)) vka_rp_end();   // DM_VK_NANSCAN=2: a scan inside the game's pass
     if (DM_GAME_ND16_PASS_END && sh[1] && V.driver_id == VK_DRIVER_ID_MESA_TURNIP && R.df == VK_FORMAT_D16_UNORM && !R.nci && d16_pass_end(sh[1]->key)) vka_rp_end();
