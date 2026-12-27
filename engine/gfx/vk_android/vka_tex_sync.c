@@ -151,8 +151,8 @@ static int tiled_wb_record(VkCommandBuffer cb, vka_img *im, uint32_t levels) {
     for (uint32_t i = 0; i < count; i++) {
         vk.vkCmdPushConstants(cb, g_tiled_wb_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof geometry[i], geometry[i]);
         vk.vkCmdDispatch(cb, (geometry[i][7] + 63) / 64, 1, 1);
+        vka_mali_auth_mark_gpu((uint64_t)(uintptr_t)im->mem + (VkDeviceSize)geometry[i][1] * 4 - (dst_off - dst_base), (VkDeviceSize)geometry[i][7] * 4);
     }
-    vka_mali_auth_mark_gpu((uint64_t)(uintptr_t)im->mem, im->L.size);
     static _Atomic unsigned logs;
     unsigned n = atomic_fetch_add(&logs, 1);
     if (n < 16 || !(n & 255))
