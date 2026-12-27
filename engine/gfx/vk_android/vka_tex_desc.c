@@ -797,7 +797,7 @@ VkImageView vka_tex_id_view_samp_rec(int id, int sid, VkCommandBuffer cb, uint8_
     return v;
 }
 int vka_tex_id_pending_rec(int id, uint8_t dim) {   // 0 at once when the memo holds the ID (its image was made)
-    if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(vm_slot(id, dim), id, dim)) return 0;
+    if (id > 0 && id < (1 << 20) && VKA_ENV("DM_VK_TEX_MEMO", 1) && vm_hit(id, dim)) return 0;
     return vka_tex_id_pending(id);
 }
 // per-submission premake memo for DM_VK_TABLE_PREMAKE (vka_draw.c make_images). Once (id, dim) has been confirmed non-pending, slotted, and stamped
@@ -813,8 +813,8 @@ int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uin
     uint32_t gen = atomic_load_explicit(&g_tgen, memory_order_acquire), ver = atomic_load_explicit(&g_tver[id], memory_order_acquire);
     pmemo *p = &g_pm[((unsigned)id * 7u + dim) & 4095];
     if (p->sub == sub && p->id == id && p->dim == dim && p->ver == ver && p->gen == gen && vksm_stamp_valid(g_tmap_gen, p->stamp)) return 0;
-    vmemo *m = vm_slot(id, dim);
-    if (vm_hit(m, id, dim)) {
+    vmemo *m = vm_hit(id, dim);
+    if (m) {
         if (m->im) { m->im->last_frame = vka_frame(); m->im->last_fence = vka_fence_last(); }
         *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
         return 0;
@@ -822,12 +822,12 @@ int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uin
     if (vka_tex_id_pending(id)) {
         if (dry) return 1;
         vka_tex_id_view_rec(id, cb, dim, 0, NULL);
-        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        m = vm_hit(id, dim); if (m) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
         return 1;
     }
     if (dry) {
         vka_tex_id_view_rec(id, cb, dim, 0, NULL);
-        if (vm_hit(m, id, dim)) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
+        m = vm_hit(id, dim); if (m) *p = (pmemo){sub, id, dim, ver, gen, m->stamp};
     }
     return 0;
 }
