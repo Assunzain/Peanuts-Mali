@@ -507,12 +507,13 @@ static int upload_bc_fallback(vka_img *im, const tex_t *t, VkCommandBuffer cb, u
         size_t dst_size = dst_slice * z;
         size_t stride = !linear ? src_pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, src_pitch);
         if (stride < src_pitch) { VRED_ONCE("BC fallback texture serial %llu has invalid linear stride %zu (row %zu)", (unsigned long long)t->serial, stride, src_pitch); *nbytes = bytes; return 1; }
-        vka_span compressed_span, decoded_span;
-        if (!vka_scratch(src_size, 16, &compressed_span) || !vka_scratch(dst_size, 16, &decoded_span)) {
-            VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
-            *nbytes = bytes; return 1;
-        }
         for (uint32_t ly = 0; ly < (linear ? 1u : im->layers); ly++) {
+            // Allocate a fresh staging range per layer: vka_up_point may submit a copy before the next layer is decoded.
+            vka_span compressed_span, decoded_span;
+            if (!vka_scratch(src_size, 16, &compressed_span) || !vka_scratch(dst_size, 16, &decoded_span)) {
+                VRED_ONCE("BC fallback texture serial %llu: no staging space for %zu compressed / %zu decoded bytes", (unsigned long long)t->serial, src_size, dst_size);
+                *nbytes = bytes; return 1;
+            }
             if (linear) {
                 for (uint32_t y = 0; y < by; y++)
                     memcpy(compressed_span.ptr + (size_t)y * src_pitch, t->mem + (size_t)y * stride, src_pitch);
