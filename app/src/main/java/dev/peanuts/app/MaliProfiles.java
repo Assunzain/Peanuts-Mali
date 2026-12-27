@@ -113,11 +113,18 @@ public final class MaliProfiles {
 
     /** Remote env lines (`KEY=VALUE`) matching the title ID (or `"*"`) and SoC/tier, or empty list offline. */
     private static boolean supportedPeanutsSwitch(String key) {
+        // Keep remote profiles on a strict allowlist of switches implemented by Peanuts.
+        // ASTC UNORM8 is permitted only as a per-title remote rule, never as a global default.
         return "DM_FPS_LIMIT".equals(key)
                 || "PN_AUDIO_FOLLOW".equals(key)
                 || "DM_MEM_FILEBACK".equals(key)
                 || "DM_MEM_FILEBACK_KINDS".equals(key)
-                || "DM_THERMAL_CAP".equals(key);
+                || "DM_MEM_FILEBACK_RAM_GB".equals(key)
+                || "DM_THERMAL_CAP".equals(key)
+                || "DM_VK_TEX_MEMO_WAYS".equals(key)
+                || "DM_VK_COMPILER_BG_CORES".equals(key)
+                || "DM_VK_THERMAL_BG_C".equals(key)
+                || "DM_VK_ASTC_UNORM8".equals(key);
     }
 
     static List<String> envFor(Context c, String titleId, SocAutoTune.ChipInfo chip) {
