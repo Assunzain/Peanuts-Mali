@@ -472,12 +472,18 @@ static void *enc_main(void *arg) {
         while (t != h) {
             const hdr *r = (const hdr *)(g_ring + t % RING);
             if (r->id != E_WRAP) {
-                uint32_t id = r->id < E_N ? r->id : 0; KADD(g_kn, id, 1);
+                uint32_t id = r->id < E_N ? r->id : 0;
+                uint32_t rsz = r->size;
+                uint64_t next = t + rsz;
+                // The consumer walks a sequential command stream. Prefetch the next record while
+                // the driver records this command, hiding ring-memory latency on draw-heavy Mali.
+                if (next < h) __builtin_prefetch(g_ring + next % RING, 0, 3);
+                KADD(g_kn, id, 1);
                 atomic_store_explicit(&g_running, (int)r->id, memory_order_relaxed);
                 if (++samp >= 16) { samp = 0; uint64_t c0 = enc_cnt(); run(r); KADD(g_kt, id, enc_cnt() - c0); KADD(g_ktn, id, 1); } else run(r);
                 atomic_store_explicit(&g_running, -1, memory_order_relaxed);
-            }
-            t += r->size;
+                t = next;
+            } else t += r->size;
             if (t == h || t - tpub >= every || atomic_load_explicit(&g_pwait, memory_order_relaxed)) {
                 tpub = t;
                 atomic_store(&g_tail, t);
@@ -519,8 +525,8 @@ void vka_enc_start(VkCommandBuffer cb) {
     int mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
     // Mali's draw-heavy replay benefits from handing smaller command batches to the encoder sooner; keep the larger
     // default elsewhere. DM_VK_ENC_BATCH remains an explicit per-device override (including 0 = publish each call).
-    { int bt = VKA_ENV("DM_VK_ENC_BATCH", mali ? 4096 : 8192); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }
-    { int us = VKA_ENV("DM_VK_ENC_SPIN", mali ? 80 : 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
+    { int bt = VKA_ENV("DM_VK_ENC_BATCH", mali ? 8192 : 8192); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }
+    { int us = VKA_ENV("DM_VK_ENC_SPIN", mali ? 40 : 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
     { int tb = VKA_ENV("DM_VK_ENC_TAIL", 65536); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
 }
