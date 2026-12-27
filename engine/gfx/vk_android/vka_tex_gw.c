@@ -411,6 +411,18 @@ int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out) {
 // 1 = known and written to out (or, when out is NULL, known without reading), 0 = an uncompleted opaque write or a copy from a range with a pending write shows in [addr, addr + n) (newer writes do not cover all its bytes there)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
+    if (out && V.mali_staging && n <= UINT64_MAX - addr) {
+        /* Only read back GPU-authoritative bytes after every overlapping tracked write is complete.
+         * An unsubmitted/queued opaque write remains unreadable and the overlay below reports that. */
+        uint64_t end = addr + n, done = vka_done(); int pending = 0;
+        pthread_mutex_lock(&g_tmu);
+        for (int i = 0; i < g_ngw; i++) {
+            const gw_t *w = &g_gw[i];
+            if (w->lo < end && w->hi > addr && (!w->fence || w->fence > done)) { pending = 1; break; }
+        }
+        pthread_mutex_unlock(&g_tmu);
+        if (!pending) vka_mali_auth_reconcile(addr, n);
+    }
     if (out) {
         if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);   // resolve virtual pool bytes
     } else if (!vka_cpu_read_gpu(addr, n, NULL) && dm_guest_unmapped((uintptr_t)addr, n)) return 0;
