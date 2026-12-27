@@ -72,7 +72,8 @@ VkFormat vka_bc_gpu_dst_vkfmt(int nf) {
 
 int vka_bc_gpu_supported(int nf) {
     int p = -1;
-    if (!V.dev || !V.pd || !V.push_desc || !vk.vkCmdPushDescriptorSetKHR) return 0;
+    // Keep this experimental path scoped to ARM Mali; Adreno/Turnip and other drivers retain the CPU fallback.
+    if (!V.dev || !V.pd || V.props.vendorID != 0x13B5 || !V.push_desc || !vk.vkCmdPushDescriptorSetKHR) return 0;
     if (nvn_to_vk_bcn(nf, &p) == VK_FORMAT_UNDEFINED) return 0;
     if (V.props.limits.maxComputeWorkGroupCount[0] < 1 || V.props.limits.maxComputeWorkGroupCount[1] < 1) return 0;
     VkFormat dst = vka_bc_gpu_dst_vkfmt(nf);
