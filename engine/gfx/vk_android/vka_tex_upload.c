@@ -76,6 +76,7 @@ void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // stam
         if (!im->snap) im->snap = malloc(256); if (im->snap) memcpy(im->snap, t->mem, t->L.size < 256 ? t->L.size : 256); }
 }
 void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // the same without tracking (ST_FILL)
+    if (V.mali_staging && !vka_mali_auth_pending((uint64_t)(uintptr_t)t->mem, t->L.size)) vka_mali_auth_reconcile((uint64_t)(uintptr_t)t->mem, t->L.size);
     im->tf_up = g_tf_epoch;
     uint8_t *c = im->vpool ? NULL : gw_content(t->mem, t->L.size, &im->gw_seen);
     if (!c && !im->vpool) c = unmapped_content(t);
