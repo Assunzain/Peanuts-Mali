@@ -288,6 +288,13 @@ uint64_t vka_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *
 uint64_t vka_gpu_addr_run(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);
 int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out);   // CPU read through placed guest RAM or NVN virtual-pool mappings
+/* Mali shadow/staging memory; no-ops while V.mali_staging is disabled. */
+void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);
+void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
+void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
+void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size);
+void vka_mali_auth_clear_range(uint64_t addr, uint64_t size);
+void vka_mali_auth_reconcile(uint64_t addr, uint64_t size);
 // pair generation (placed segments + NVN virtual-pool mappings) for gmem_map, vertex rebind cache, and instanced runs
 typedef struct { uint64_t seg, sparse; } vka_gmem_gen_t;
 static inline int vka_gmem_gen_eq(vka_gmem_gen_t a, vka_gmem_gen_t b) { return a.seg == b.seg && a.sparse == b.sparse; }
