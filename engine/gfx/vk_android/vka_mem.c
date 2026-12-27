@@ -1370,26 +1370,19 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
 void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr || atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return;
     uint64_t end = addr + size, cur = addr;
-    mali_auth_range *auth = NULL; size_t n = 0;
-    pthread_mutex_lock(&g_mali_auth_mu);
-    for (size_t i = 0; i < g_mali_auth_n; i++) if (g_mali_auth[i].lo < end && g_mali_auth[i].hi > addr) n++;
-    if (n) auth = malloc(n * sizeof *auth);
-    if (auth) {
-        size_t j = 0;
-        for (size_t i = 0; i < g_mali_auth_n; i++) if (g_mali_auth[i].lo < end && g_mali_auth[i].hi > addr) {
-            uint64_t lo = g_mali_auth[i].lo > addr ? g_mali_auth[i].lo : addr;
-            uint64_t hi = g_mali_auth[i].hi < end ? g_mali_auth[i].hi : end;
-            auth[j++] = (mali_auth_range){lo, hi};
-        }
+    while (cur < end) {
+        uint64_t next = end, gap = 0;
+        pthread_mutex_lock(&g_mali_auth_mu);
+        size_t i = 0; while (i < g_mali_auth_n && g_mali_auth[i].hi <= cur) i++;
+        if (i < g_mali_auth_n && g_mali_auth[i].lo < end) {
+            if (g_mali_auth[i].lo > cur) { next = g_mali_auth[i].lo; gap = next - cur; }
+            else next = g_mali_auth[i].hi < end ? g_mali_auth[i].hi : end;
+        } else { gap = end - cur; }
+        pthread_mutex_unlock(&g_mali_auth_mu);
+        if (gap) mali_sync_dir(cur, gap, 1);
+        if (next <= cur) break;
+        cur = next;
     }
-    pthread_mutex_unlock(&g_mali_auth_mu);
-    if (n && !auth) return; /* fail closed: never overwrite GPU-authoritative bytes */
-    for (size_t i = 0; i < n && cur < end; i++) {
-        if (auth[i].lo > cur) mali_sync_dir(cur, auth[i].lo - cur, 1);
-        if (auth[i].hi > cur) cur = auth[i].hi;
-    }
-    if (cur < end) mali_sync_dir(cur, end - cur, 1);
-    free(auth);
 }
 typedef struct { uint64_t addr, size, stamp; const void *span; } mali_ro_cache_ent;
 static pthread_mutex_t g_mali_ro_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1490,24 +1483,24 @@ void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
 }
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+    uint64_t end = addr + size, cur = addr;
     if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) { vka_mali_sync_from_gpu(addr, size); return; }
-    uint64_t hi = addr + size;
-    mali_auth_range *todo = NULL; size_t n = 0;
-    pthread_mutex_lock(&g_mali_auth_mu);
-    for (size_t i = 0; i < g_mali_auth_n; i++) if (g_mali_auth[i].lo < hi && g_mali_auth[i].hi > addr) n++;
-    if (n) todo = malloc(n * sizeof *todo);
-    if (todo) {
-        size_t j = 0;
-        for (size_t i = 0; i < g_mali_auth_n; i++) if (g_mali_auth[i].lo < hi && g_mali_auth[i].hi > addr) {
-            uint64_t lo = g_mali_auth[i].lo > addr ? g_mali_auth[i].lo : addr;
-            uint64_t end = g_mali_auth[i].hi < hi ? g_mali_auth[i].hi : hi;
-            todo[j++] = (mali_auth_range){lo, end};
+    while (cur < end) {
+        mali_auth_range todo[64]; size_t n = 0;
+        pthread_mutex_lock(&g_mali_auth_mu);
+        for (size_t i = 0; i < g_mali_auth_n && n < 64; i++) {
+            if (g_mali_auth[i].hi <= cur) continue;
+            if (g_mali_auth[i].lo >= end) break;
+            uint64_t lo = g_mali_auth[i].lo > cur ? g_mali_auth[i].lo : cur;
+            uint64_t hi = g_mali_auth[i].hi < end ? g_mali_auth[i].hi : end;
+            if (hi > lo) todo[n++] = (mali_auth_range){lo, hi};
         }
+        pthread_mutex_unlock(&g_mali_auth_mu);
+        if (!n) break;
+        for (size_t i = 0; i < n; i++) vka_mali_sync_from_gpu(todo[i].lo, todo[i].hi - todo[i].lo);
+        if (todo[n - 1].hi <= cur) break;
+        cur = todo[n - 1].hi;
     }
-    pthread_mutex_unlock(&g_mali_auth_mu);
-    if (!todo) return;
-    for (size_t i = 0; i < n; i++) vka_mali_sync_from_gpu(todo[i].lo, todo[i].hi - todo[i].lo);
-    free(todo);
 }
 
 int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out) {
