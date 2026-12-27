@@ -111,7 +111,6 @@ static int gw_sync_span_cmp(const void *a, const void *b) {
 // Bring CPU-owned bytes into the shadow buffer without overwriting earlier GPU writes
 // recorded in this command stream. The GPU queue order will apply those writes first.
 void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
-    (void)read_only; /* The current target has no persistent read-only interval cache. */
     if (!size || size > UINT64_MAX - addr) return;
     uint64_t end = addr + size, done = vka_done();
     gw_sync_span *spans = malloc(16 * sizeof *spans); size_t n = 0, cap = spans ? 16 : 0; int oom = !spans;
@@ -135,10 +134,10 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
     if (n > 1) qsort(spans, n, sizeof *spans, gw_sync_span_cmp);
     uint64_t cur = addr;
     for (size_t i = 0; i < n && cur < end; i++) {
-        if (spans[i].lo > cur) vka_mali_sync_to_gpu_preserve_auth(cur, spans[i].lo - cur);
+        if (spans[i].lo > cur) { if (read_only) vka_mali_sync_ro(cur, spans[i].lo - cur); else vka_mali_sync_to_gpu_preserve_auth(cur, spans[i].lo - cur); }
         if (spans[i].hi > cur) cur = spans[i].hi;
     }
-    if (cur < end) vka_mali_sync_to_gpu_preserve_auth(cur, end - cur);
+    if (cur < end) { if (read_only) vka_mali_sync_ro(cur, end - cur); else vka_mali_sync_to_gpu_preserve_auth(cur, end - cur); }
     free(spans);
 }
 void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n) { gw_add(GW_COPY, dst, n, src, 0, NULL); }
