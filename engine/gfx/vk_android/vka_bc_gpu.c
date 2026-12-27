@@ -214,3 +214,4 @@ int vka_bc_gpu_dispatch(VkCommandBuffer cb, int nvn_format,
     return 1;
 }
 
+#endif // defined(__ANDROID__)
