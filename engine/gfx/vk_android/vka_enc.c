@@ -523,9 +523,9 @@ void vka_enc_start(VkCommandBuffer cb) {
     extern int vka_gp_active;
     if (!VKA_ENV("DM_VK_ENC", 1) || vka_gp_active || vka_nan_on() || vka_texstats_on() || !up()) { atomic_store(&g_ecb, VK_NULL_HANDLE); return; }
     int mali = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.driver_id == VK_DRIVER_ID_MESA_PANVK;
-    // Mali's draw-heavy replay benefits from handing smaller command batches to the encoder sooner; keep the larger
-    // default elsewhere. DM_VK_ENC_BATCH remains an explicit per-device override (including 0 = publish each call).
-    { int bt = VKA_ENV("DM_VK_ENC_BATCH", mali ? 8192 : 8192); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }
+    // A larger handoff amortizes producer wakeups; the encoder still publishes its tail while consuming the ring.
+    // DM_VK_ENC_BATCH remains an explicit per-device override (including 0 = publish each call).
+    { int bt = VKA_ENV("DM_VK_ENC_BATCH", 8192); g_batch = bt < 0 ? 0 : bt > (1 << 20) ? (1 << 20) : (uint32_t)bt; }
     { int us = VKA_ENV("DM_VK_ENC_SPIN", mali ? 40 : 200); atomic_store_explicit(&g_spin_ns, (uint64_t)(us < 0 ? 0 : us > 100000 ? 100000 : us) * 1000, memory_order_relaxed); }   // live: from this submission
     { int tb = VKA_ENV("DM_VK_ENC_TAIL", 65536); atomic_store_explicit(&g_tail_every, tb <= 0 ? 0 : tb > (1 << 20) ? (1u << 20) : (uint32_t)tb, memory_order_relaxed); }   // live: from this submission
     atomic_store(&g_ecb, cb);
