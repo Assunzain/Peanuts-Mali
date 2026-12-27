@@ -1527,6 +1527,21 @@ void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
     if (!n) { mali_auth_clear_one(addr, addr + size); return; }
     for (int i = 0; i < n; i++) mali_auth_clear_one(spans[i].lo, spans[i].hi);
 }
+uint64_t vka_mali_auth_pending_fence(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return 0;
+    if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return UINT64_MAX;
+    uint64_t done = vka_done(), max_fence = 0;
+    mali_auth_range spans[16]; int ns = mali_auth_resolve_spans(addr, size, spans);
+    if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return UINT64_MAX;
+    pthread_mutex_lock(&g_mali_auth_mu);
+    for (int j = 0; j < ns; j++) for (size_t i = 0; i < g_mali_auth_n; i++) {
+        if (g_mali_auth[i].lo >= spans[j].hi) break;
+        if (g_mali_auth[i].hi <= spans[j].lo || g_mali_auth[i].fence <= done) continue;
+        if (g_mali_auth[i].fence > max_fence) max_fence = g_mali_auth[i].fence;
+    }
+    pthread_mutex_unlock(&g_mali_auth_mu);
+    return max_fence;
+}
 int vka_mali_auth_pending(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr) return 0;
     if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 1;
