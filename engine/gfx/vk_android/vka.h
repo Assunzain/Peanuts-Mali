@@ -291,6 +291,7 @@ int vka_cpu_read_gpu(uint64_t addr, uint64_t n, void *out);   // CPU read throug
 /* Mali shadow/staging memory; no-ops while V.mali_staging is disabled. */
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size);
+void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only);
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size);
