@@ -1379,6 +1379,7 @@ static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range
         out[n++] = (mali_auth_range){physical, physical + mapped, 0};
         cur += mapped; rem -= mapped;
     }
+    if (n && rem) atomic_store_explicit(&g_mali_auth_oom, 1, memory_order_release);
     return n;
 }
 static void mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
