@@ -504,8 +504,11 @@ static int upload_bc_fallback(vka_img *im, const tex_t *t, VkCommandBuffer cb, u
         if (stride < src_pitch) { VRED_ONCE("BC fallback texture serial %llu has invalid linear stride %zu (row %zu)", (unsigned long long)t->serial, stride, src_pitch); *nbytes = bytes; return 1; }
         // Keep staging bounded for large block-compressed textures; 3D levels stay whole because their slice layout is coupled.
         uint32_t max_rows = by;
-        if (!is3d && src_pitch && (16u << 20) / src_pitch < max_rows) {
-            max_rows = (uint32_t)((16u << 20) / src_pitch);
+        if (!is3d) {
+            const size_t budget = 16u << 20;
+            if (src_pitch && budget / src_pitch < max_rows) max_rows = (uint32_t)(budget / src_pitch);
+            size_t decoded_block_row = (size_t)w * 4u * f->dec_bpp;
+            if (decoded_block_row && budget / decoded_block_row < max_rows) max_rows = (uint32_t)(budget / decoded_block_row);
             if (!max_rows) max_rows = 1;
         }
         for (uint32_t ly = 0; ly < (linear ? 1u : im->layers); ly++) {
