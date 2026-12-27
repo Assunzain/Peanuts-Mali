@@ -1360,6 +1360,7 @@ typedef struct { uint64_t lo, hi; } mali_auth_range;
 static pthread_mutex_t g_mali_auth_mu = PTHREAD_MUTEX_INITIALIZER;
 static mali_auth_range *g_mali_auth;
 static size_t g_mali_auth_n, g_mali_auth_cap;
+static _Atomic int g_mali_auth_oom;
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
     vka_mali_auth_clear_range(addr, size);
@@ -1367,7 +1368,7 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     mali_sync_dir(addr, size, 1);
 }
 void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr || atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return;
     uint64_t end = addr + size, cur = addr;
     mali_auth_range *auth = NULL; size_t n = 0;
     pthread_mutex_lock(&g_mali_auth_mu);
@@ -1456,7 +1457,7 @@ void vka_mali_auth_mark_gpu(uint64_t addr, uint64_t size) {
         size_t cap = g_mali_auth_cap ? g_mali_auth_cap * 2 : 64;
         while (cap < g_mali_auth_n - (last - first) + 1) cap *= 2;
         mali_auth_range *p = realloc(g_mali_auth, cap * sizeof *p);
-        if (!p) { pthread_mutex_unlock(&g_mali_auth_mu); return; }
+        if (!p) { atomic_store_explicit(&g_mali_auth_oom, 1, memory_order_release); pthread_mutex_unlock(&g_mali_auth_mu); return; }
         g_mali_auth = p; g_mali_auth_cap = cap;
     }
     memmove(&g_mali_auth[first + 1], &g_mali_auth[last], (g_mali_auth_n - last) * sizeof *g_mali_auth);
@@ -1489,6 +1490,7 @@ void vka_mali_auth_clear_range(uint64_t addr, uint64_t size) {
 }
 void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+    if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) { vka_mali_sync_from_gpu(addr, size); return; }
     uint64_t hi = addr + size;
     mali_auth_range *todo = NULL; size_t n = 0;
     pthread_mutex_lock(&g_mali_auth_mu);
