@@ -434,10 +434,7 @@ int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
             if (need_flush || wait_fence > vka_fence_queued()) return 0;
             if (wait_fence && (!vka_wait_done(wait_fence, vka_hang_ns()) || vka_hung())) return 0;
         }
-        uint64_t auth_fence = vka_mali_auth_pending_fence(addr, n);
-        if (auth_fence == UINT64_MAX || auth_fence > vka_fence_queued()) return 0;
-        if (auth_fence && (!vka_wait_done(auth_fence, vka_hang_ns()) || vka_hung())) return 0;
-        vka_mali_auth_reconcile(addr, n);
+        if (!vka_mali_auth_wait_reconcile(addr, n)) return 0;
     }
     if (out) {
         if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);   // resolve virtual pool bytes
