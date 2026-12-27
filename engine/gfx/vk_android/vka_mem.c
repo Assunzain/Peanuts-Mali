@@ -1300,45 +1300,56 @@ int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) 
 int plat_mem_read(uint64_t addr, void *buf, size_t len);
 uint64_t dm_guest_unmapped(uintptr_t addr, uint64_t len);
 // Mali staging synchronization. The caller owns submission ordering; these routines only move bytes.
-static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
-    if (!V.mali_staging || !size) return;
+static uint64_t mali_sync_phys(uint64_t addr, uint64_t size, int to_gpu) {
     uint64_t cur = addr, rem = size;
     while (rem) {
         pthread_rwlock_rdlock(&g_rw);
         int i = sg_find((uintptr_t)cur);
-        if (i >= 0 && (uintptr_t)cur < g_sg[i].hi && g_sg[i].mali_mapped) {
-            uint64_t seg_hi = g_sg[i].hi;
-            if (atomic_load_explicit(&g_nhole, memory_order_relaxed)) {
-                uint64_t plo = 0, phi = 0;
-                if (!vkh_piece(&g_hole, g_sg[i].lo, g_sg[i].hi, (uintptr_t)cur, &plo, &phi)) {
-                    int hi_idx = vkh_find(&g_hole, (uintptr_t)cur);
-                    uint64_t skip_to = (hi_idx < g_hole.n && g_hole.r[hi_idx].lo <= (uintptr_t)cur && g_hole.r[hi_idx].hi > (uintptr_t)cur) ? g_hole.r[hi_idx].hi : g_sg[i].hi;
-                    pthread_rwlock_unlock(&g_rw);
-                    uint64_t step = skip_to - cur; if (!step || step >= rem) break; cur += step; rem -= step; continue;
-                }
-                seg_hi = phi;
-            }
-            uint64_t chunk = rem < seg_hi - cur ? rem : seg_hi - cur;
-            VkDeviceSize off = (VkDeviceSize)(cur - g_sg[i].lo);
-            uint8_t *shadow = (uint8_t *)g_sg[i].mali_mapped + off;
-            if (to_gpu) {
-                if (g_sg[i].mali_cached) mali_inval_boundary_atoms(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
-                memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk);
-                if (g_sg[i].mali_cached) mali_flush_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
-            } else {
-                if (g_sg[i].mali_cached) mali_inval_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
-                memcpy((void *)(uintptr_t)cur, shadow, (size_t)chunk);
-            }
+        if (i < 0 || (uintptr_t)cur >= g_sg[i].hi || !g_sg[i].mali_mapped) {
             pthread_rwlock_unlock(&g_rw);
-            cur += chunk; rem -= chunk; continue;
+            return size - rem;
+        }
+        uint64_t seg_hi = g_sg[i].hi;
+        if (atomic_load_explicit(&g_nhole, memory_order_relaxed)) {
+            uint64_t plo = 0, phi = 0;
+            if (!vkh_piece(&g_hole, g_sg[i].lo, g_sg[i].hi, (uintptr_t)cur, &plo, &phi)) {
+                int hi_idx = vkh_find(&g_hole, (uintptr_t)cur);
+                uint64_t skip_to = (hi_idx < g_hole.n && g_hole.r[hi_idx].lo <= (uintptr_t)cur && g_hole.r[hi_idx].hi > (uintptr_t)cur) ? g_hole.r[hi_idx].hi : g_sg[i].hi;
+                pthread_rwlock_unlock(&g_rw);
+                uint64_t step = skip_to - cur; if (!step) return size - rem;
+                if (step > rem) step = rem; cur += step; rem -= step; continue;
+            }
+            seg_hi = phi;
+        }
+        uint64_t chunk = rem < seg_hi - cur ? rem : seg_hi - cur;
+        VkDeviceSize off = (VkDeviceSize)(cur - g_sg[i].lo);
+        uint8_t *shadow = (uint8_t *)g_sg[i].mali_mapped + off;
+        if (to_gpu) {
+            if (g_sg[i].mali_cached) mali_inval_boundary_atoms(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
+            memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk);
+            if (g_sg[i].mali_cached) mali_flush_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
+        } else {
+            if (g_sg[i].mali_cached) mali_inval_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
+            memcpy((void *)(uintptr_t)cur, shadow, (size_t)chunk);
         }
         pthread_rwlock_unlock(&g_rw);
+        cur += chunk; rem -= chunk;
+    }
+    return size;
+}
+static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
+    if (!V.mali_staging || !size) return;
+    uint64_t cur = addr, rem = size;
+    while (rem) {
+        uint64_t done = mali_sync_phys(cur, rem, to_gpu);
+        if (done) { cur += done; rem -= done; continue; }
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
         if (!mapped) break;
         if (mapped > rem) mapped = rem;
         gpb_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer synchronization in virtual pool");
-        if (physical == cur) break;
-        cur = physical; rem = mapped;
+        done = mali_sync_phys(physical, mapped, to_gpu);
+        if (!done) break;
+        cur += mapped; rem -= mapped;
     }
 }
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) { mali_sync_dir(addr, size, 1); }
