@@ -41,6 +41,51 @@ public final class MaliProfiles {
         return new File(c.getFilesDir(), CACHE_FILE);
     }
 
+    /** Reject malformed or unsafe remote data before it reaches the cache or game environment. */
+    private static boolean validDocument(JSONObject root) {
+        if (root.optInt("schema", -1) != 1) return false;
+        JSONArray profiles = root.optJSONArray("profiles");
+        if (profiles == null || profiles.length() == 0 || profiles.length() > 256) return false;
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject p = profiles.optJSONObject(i);
+            if (p == null) return false;
+            String title = p.optString("title", "*").trim();
+            if (title.isEmpty() || (!"*".equals(title) && !title.matches("(?i)[0-9a-f]{16}"))) return false;
+            JSONArray env = p.optJSONArray("env");
+            if (env == null || env.length() > 64) return false;
+            for (int k = 0; k < env.length(); k++) {
+                String line = env.optString(k, "").trim();
+                if (line.length() > 256) return false;
+                int eq = line.indexOf('=');
+                if (eq <= 0 || !validRemoteValue(line.substring(0, eq).trim(),
+                        line.substring(eq + 1).trim(), !"*".equals(title))) return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean validRemoteValue(String key, String value, boolean perTitle) {
+        if (!supportedPeanutsSwitch(key) || value.isEmpty()) return false;
+        if ("DM_VK_ASTC_UNORM8".equals(key)) return perTitle && ("0".equals(value) || "1".equals(value));
+        if ("PN_AUDIO_FOLLOW".equals(key) || "DM_MEM_FILEBACK".equals(key)) return "0".equals(value) || "1".equals(value);
+        if ("DM_MEM_FILEBACK_KINDS".equals(key)) {
+            for (String part : value.split(",", -1))
+                if (!"shader".equals(part.trim()) && !"texture".equals(part.trim())) return false;
+            return true;
+        }
+        try {
+            int n = Integer.parseInt(value);
+            if ("DM_FPS_LIMIT".equals(key)) return n >= 1 && n <= 240;
+            if ("DM_MEM_FILEBACK_RAM_GB".equals(key)) return n >= 1 && n <= 64;
+            if ("DM_VK_TEX_MEMO_WAYS".equals(key)) return n >= 1 && n <= 4;
+            if ("DM_VK_COMPILER_BG_CORES".equals(key)) return n >= 0 && n <= 8;
+            if ("DM_VK_THERMAL_BG_C".equals(key) || "DM_THERMAL_CAP".equals(key)) return n >= 30 && n <= 100;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+        return false;
+    }
+
     /** Refresh silently in the background at app start if the cache is older than 6 hours. */
     public static void refreshAsync(Context c) {
         if (c == null || fetchInFlight) return;
@@ -101,7 +146,7 @@ public final class MaliProfiles {
             conn.disconnect();
         }
         JSONObject root = new JSONObject(body);
-        if (!root.has("profiles")) throw new JSONException("missing profiles");
+        if (!validDocument(root)) throw new JSONException("invalid Mali profile document");
         String version = root.optString("updated", root.optString("version", "ok"));
         File f = cacheFile(app);
         File tmp = new File(app.getFilesDir(), CACHE_FILE + ".tmp");
@@ -134,6 +179,7 @@ public final class MaliProfiles {
         try {
             String txt = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
             JSONObject root = new JSONObject(txt);
+            if (!validDocument(root)) return Collections.emptyList();
             JSONArray arr = root.optJSONArray("profiles");
             if (arr == null) return Collections.emptyList();
             String id = titleId == null ? "" : titleId.trim().toUpperCase(Locale.ROOT);
@@ -157,7 +203,8 @@ public final class MaliProfiles {
                     int eq = line.indexOf('=');
                     if (eq <= 0) continue;
                     String key = line.substring(0, eq).trim();
-                    if (supportedPeanutsSwitch(key)) out.add(line);
+                    String value = line.substring(eq + 1).trim();
+                    if (validRemoteValue(key, value, !"*".equals(pTitle))) out.add(key + "=" + value);
                 }
             }
             return out;
