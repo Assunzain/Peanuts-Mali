@@ -5,6 +5,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
+import dev.peanuts.ui.Toasts;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -111,7 +112,7 @@ public final class MaliProfiles {
         if (a == null || a.isFinishing()) return;
         Context app = a.getApplicationContext();
         Handler ui = new Handler(Looper.getMainLooper());
-        Toast.makeText(a, "Syncing Mali profiles...", Toast.LENGTH_SHORT).show();
+        Toasts.makeText(a, "Syncing Mali profiles...", Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             String msg;
             try {
@@ -122,7 +123,7 @@ public final class MaliProfiles {
             }
             String finalMsg = msg;
             ui.post(() -> {
-                if (!a.isFinishing()) Toast.makeText(a, finalMsg, Toast.LENGTH_SHORT).show();
+                if (!a.isFinishing()) Toasts.makeText(a, finalMsg, Toast.LENGTH_SHORT).show();
                 if (onDone != null) onDone.run();
             });
         }, "valhall-mali-profiles-now").start();
