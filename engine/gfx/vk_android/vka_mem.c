@@ -2023,6 +2023,7 @@ void gpb_pool_del(const void *mem) {
 // their bytes. Caller holds g_pl, on the replay thread at a submission's start with the queue idle (vka_mem_join_due). 1 = joined, 0 = not (the parts as they were)
 static void join_finish(seg_t *sp, seg_t *old, int cnt, seglist *l);
 static int join(int k0, int k1, seglist *l) {
+    if (V.mali_staging) return 0;   // staging segments cannot be remapped as placed guest memory
     uintptr_t lo = g_sg[k0].lo, hi = g_sg[k1].hi; size_t n = hi - lo; int cnt = k1 - k0 + 1;
     seg_t s = {lo, hi, .refs = 1}; VkMemoryRequirements mr; VkResult r; void *p = NULL;
     if (!(s.buf = seg_buffer(n))) return 0;
@@ -2172,6 +2173,7 @@ void vka_mem_join_stats(uint64_t *idle_ns) { *idle_ns = g_join_idle_ns; }
 // At the start of a submission (vka_rp_sub_begin, the replay thread; nothing recorded is held back there): the joins the asks queued (Joining parts). The queue is
 // waited idle once for all of them. A pool being placed (lazy 2) keeps its joins for the next submission; one finalized or placed whole since drops them
 void vka_mem_join_due(void) {
+    if (V.mali_staging) { atomic_store_explicit(&g_join_n, 0, memory_order_relaxed); atomic_store_explicit(&g_rjoin_n, 0, memory_order_relaxed); return; }
     int has_join = atomic_load_explicit(&g_join_n, memory_order_relaxed);
     int has_rjoin = atomic_load_explicit(&g_rjoin_n, memory_order_relaxed);   // targeted cross-pool virtual-pool joins
     int has_contig = contiguous_segs_due();
@@ -2363,6 +2365,7 @@ static int maps_scan(mscan *o, int nseg, uintptr_t glo, uintptr_t ghi, vkmb_hist
 // back under them, so the bytes the CPU has there (the host's pages: what the game wrote since it mapped them again, nothing where they are still given back) are
 // kept aside first and written into the memory after, zeros where the CPU had no access. 0 as well when the holes' protections could not be read or there is no memory for their bytes (the segment and its holes as they were)
 static int compact(uintptr_t lo, uintptr_t hi) {
+    if (V.mali_staging) return 0;   // the guest mapping is not Vulkan-placed in shadow mode
     int k = sg_find(lo); if (k < 0 || g_sg[k].lo != lo || g_sg[k].hi != hi) return 0;   // given back (or placed again) since the scan
     // An exported alias (vka_fd_alias.h) is the host's own mmap of the memory's fd, and the driver's map of it lives elsewhere: unmap_placed would take that map
     // down and a placed map is not what the alias is (on a driver without placed maps it lands elsewhere and the host stops). The maps thread never picks one
