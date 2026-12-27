@@ -989,8 +989,10 @@ static VkPrimitiveTopology topo_class(VkPrimitiveTopology t) {   // the pipeline
 }
 
 // ---------- Guest memory as descriptors ----------
-static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as the CPU sees them now, overlaid with any inline updates deferred in the open pass
-    int ok = vka_cpu_read_gpu(addr, n, out) ? 1 : !plat_mem_read(addr, out, n);   // resolve virtual pool UBOs
+static int cpu_read(uint64_t addr, void *out, size_t n) {   // guest bytes as the CPU sees them now, overlaid with GPU and inline writes
+    int ok;
+    if (V.mali_staging) ok = vka_tex_gw_read(addr, n, out);
+    else ok = vka_cpu_read_gpu(addr, n, out) ? 1 : !plat_mem_read(addr, out, n);   // resolve virtual pool UBOs
     if (ok && UB.q.n) ub_apply(addr, out, n);
     return ok;
 }
