@@ -485,9 +485,11 @@ static int init_once(void) {
       int fallback = mali && !V.placed && !V.fd_alias;
       V.mali_staging = fallback && (!mali_stage || !*mali_stage || strcmp(mali_stage, "0"));
       if (V.mali_staging)
-          VLOG("Mali shadow/staging enabled as no-native-map fallback (DM_VK_MALI_STAGING=0: off); validate before gameplay");
-      else if (mali && !fallback)
-          VLOG("Mali shadow/staging off: native guest memory path available (placed=%d, exported alias=%d)", V.placed, V.fd_alias); }
+          VLOG("Mali shadow/staging active as no-native-map fallback (DM_VK_MALI_STAGING=%s; fallback=%d); validate before gameplay",
+               mali_stage && *mali_stage ? mali_stage : "(unset/default-on)", fallback);
+      else if (mali)
+          VLOG("Mali shadow/staging inactive (DM_VK_MALI_STAGING=%s; fallback=%d; placed=%d, exported alias=%d)",
+               mali_stage && *mali_stage ? mali_stage : "(unset/default-on)", fallback, V.placed, V.fd_alias); }
 
     V.upload_type = V.guest_type;
     V.local_type = vka_mem_type(~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
