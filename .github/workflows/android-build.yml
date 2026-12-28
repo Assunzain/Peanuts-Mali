@@ -79,17 +79,41 @@ jobs:
           "$NDK_BIN/llvm-strip" --strip-debug "$OUT"
           ls -lh "$OUT"
 
+      # Persist the dev signing certificate between hosted runners so later APKs update in place.
+      - name: Restore development signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/peanuts-d7300-dev.jks
+          key: peanuts-d7300-dev-signing-v1
+
+      - name: Prepare development signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/peanuts-d7300-dev.jks" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/peanuts-d7300-dev.jks" \
+              -storepass peanuts-dev -keypass peanuts-dev \
+              -alias peanuts-d7300-dev \
+              -dname "CN=Peanuts Native Development, OU=Android, O=Peanuts Native, C=ID" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+
       - name: Beri izin eksekusi Gradle Wrapper
         working-directory: app
         run: chmod +x ./gradlew
 
       - name: Build Peanuts Native APK
         working-directory: app
+        env:
+          NX_DEV_SIGN_STORE: $HOME/.android/peanuts-d7300-dev.jks
+          NX_DEV_SIGN_ALIAS: peanuts-d7300-dev
+          NX_DEV_SIGN_PASS: peanuts-dev
         run: |
           ./gradlew \
             -PnxApp=peanuts \
             -PnxAppId=d7300 \
-            -PnxLabel="Peanuts Native D7301" \
+            -PnxLabel="Peanuts Native D7300" \
+            -PnxVersionCode=${{ github.run_number }} \
             -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
             apk
           mv out/nxnative-android-peanuts.apk out/peanuts-d7300.apk
