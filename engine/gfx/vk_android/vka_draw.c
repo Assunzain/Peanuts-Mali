@@ -248,10 +248,16 @@ static int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) {
 // a render pass with an imageless framebuffer takes ~1.5 us (a Vulkan micro-benchmark on the same device). Render passes and framebuffers are made once per shape and kept (by targets' formats,
 // loads and clears; by each attachment's image flags, usage, size and view formats); every attachment stays in GENERAL as before. Pipelines are made against a render
 // pass of the same formats (vka_rp_compat: Vulkan's compatibility ignores loads and clears); graphics pipeline libraries take the same render pass (vka_pso.c gpl_link). Restart only
-int vka_classic_rp(void) {   // decided once, after the device is made (V.imageless): pipelines and passes must agree for the whole run
+int vka_classic_rp(void) {   // decided once, after the device is made: pipelines and passes must agree for the whole run
     static int on = -1;
-    if (on < 0 && V.dev) { const char *e = getenv("DM_VK_CLASSIC_RP"); int want = e && atoi(e) != 0; on = want && V.imageless;
-        if (on) VLOG("classic render passes (DM_VK_CLASSIC_RP)"); else if (want) VRED("classic render passes (DM_VK_CLASSIC_RP) need imagelessFramebuffer, which this device lacks: dynamic rendering"); }
+    if (on < 0 && V.dev) {
+        const char *e = getenv("DM_VK_CLASSIC_RP");
+        int def = V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY && V.imageless;   // stock Mali: prefer classic passes; PanVK keeps its dynamic-rendering path
+        int want = (e && *e) ? (atoi(e) != 0) : def;
+        on = want && V.imageless;
+        if (on) VLOG("classic render passes (%s)", (e && *e) ? "DM_VK_CLASSIC_RP" : "Mali default");
+        else if (want) VRED("classic render passes need imagelessFramebuffer, which this device lacks: dynamic rendering");
+    }
     return on > 0;
 }
 typedef struct { VkFormat cf[8]; uint32_t n; VkFormat ds; uint32_t d, s, samples, clear, store_dc; } rpkey;   // clear: bit i colour i, bit 8 depth, bit 9 stencil; store_dc: colour i DONT_CARE
