@@ -1893,7 +1893,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
 
             live_add(im);
             if (atomic_load_explicit(&vka_rb_track, memory_order_relaxed)) rb_created_locked(im);   // texture readback: nothing of it is copied out before this batch is on the queue (vka_readback.inc)
-            if (compressed(&im->f) && im->mem) { // (PR #167)
+            if ((compressed(&im->f) || (bc_alias_decoded(im) && mali_bc_alias_on())) && im->mem) { // BC alias destination appeared after its raw source was GPU-written
                 int lk_bc; for (vka_img *o = live_first(im->mem, &lk_bc); o; o = live_next(o, im->mem, &lk_bc))
                     if (o->gpu_owned && bc_alias_match(o, im)) bc_sync_queue_locked(o);
             }
