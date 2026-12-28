@@ -1336,14 +1336,12 @@ void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img 
         if (!src) continue;   // cancelled by bc_cancel_locked (its pool was dropped)
         if (nids && (bc_sync_kept_locked(src, keep, nkeep) || !bc_sync_src_matches_reads_locked(src, ids, nids))) { g_bc_sync[nk++] = ent; continue; }
         if (src->inited && !img_pool_dead(src) && src->mem) {
+            int alias_failed = 0;
             int lk_bc; for (vka_img *dst = live_first(src->mem, &lk_bc); dst; dst = live_next(dst, src->mem, &lk_bc)) {
                 if (!dst->inited || img_pool_dead(dst) || !bc_alias_match(src, dst)) continue;
                 if (!any_bc) { vka_barrier(cb); any_bc = 1; }
                 if (bc_alias_decoded(dst)) {
-                    if (!mali_bc_alias_ordered_locked(cb, &ent, dst)) {
-                        g_bc_sync[nk++] = ent;
-                        goto bc_sync_next_entry;
-                    }
+                    if (!mali_bc_alias_ordered_locked(cb, &ent, dst)) { alias_failed = 1; break; }
                     continue;
                 }
                 VkImageCopy reg[16]; uint32_t nreg = 0;
@@ -1380,11 +1378,9 @@ void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img 
                          where ? where : "ordered", !ent.full && ent.nrect ? "rect " : "full ", nreg, (unsigned long long)src->serial, src->w, src->h, src->f.vk,
                          (unsigned long long)dst->serial, dst->w, dst->h, dst->f.vk, (const void *)src->mem);
             }
+            if (alias_failed) { g_bc_sync[nk++] = ent; continue; }
         }
         unref_locked(src);   // copied, or its alias is gone
-        continue;
-bc_sync_next_entry:
-        continue;
     }
     if (any_bc) vka_barrier(cb);
     g_nbc_sync = nk;
