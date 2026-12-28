@@ -105,7 +105,7 @@ void sparse_refresh(vka_img *im, VkCommandBuffer cb);
 uint64_t big_min(void);
 int img_own(vka_img *im, VkCommandBuffer cb);
 extern _Thread_local int t_no_wr_stamp;
-int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where);
+int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where); // 0: replay CB was aborted; caller must stop recording
 void vka_tex_prune_locked(void);
 VkFormat class_twin(VkFormat v, int cls);
 // vka_tex_fmt.c
