@@ -1350,6 +1350,11 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     // Mali shadow pools are split into independent VkBuffers. Gather a multi-segment
     // buffer-to-texture source into one scratch buffer instead of rejecting the whole copy.
     if (to_tex && V.mali_staging) vka_mali_sync_ro(c->src, span);
+    // If this is a virtual-pool range, bind its physical shadow pieces in virtual order
+    // as one sparse VkBuffer. A linear walk of guest addresses is not valid across
+    // non-contiguous physical pool mappings.
+    if (!direct && to_tex && V.mali_staging)
+        direct = vka_vwin_run(c->src, span, &b, &o) == span;
     vka_span s = {0};
     VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
     int gathered = 0;
