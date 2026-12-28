@@ -97,6 +97,9 @@ jobs:
               -dname "CN=Peanuts Native Development, OU=Android, O=Peanuts Native, C=ID" \
               -keyalg RSA -keysize 2048 -validity 10000
           fi
+          echo "NX_DEV_SIGN_STORE=$HOME/.android/peanuts-d7300-dev.jks" >> "$GITHUB_ENV"
+          echo "NX_DEV_SIGN_ALIAS=peanuts-d7300-dev" >> "$GITHUB_ENV"
+          echo "NX_DEV_SIGN_PASS=peanuts-dev" >> "$GITHUB_ENV"
 
       - name: Beri izin eksekusi Gradle Wrapper
         working-directory: app
@@ -104,10 +107,6 @@ jobs:
 
       - name: Build Peanuts Native APK
         working-directory: app
-        env:
-          NX_DEV_SIGN_STORE: $HOME/.android/peanuts-d7300-dev.jks
-          NX_DEV_SIGN_ALIAS: peanuts-d7300-dev
-          NX_DEV_SIGN_PASS: peanuts-dev
         run: |
           ./gradlew \
             -PnxApp=peanuts \
