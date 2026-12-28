@@ -1,0 +1,128 @@
+name: Build Peanuts Native APK (Optimasi)
+
+on:
+  push:
+    branches: [Optimasi]
+    paths:
+      - 'engine/gfx/vk_android/**'
+      - 'engine/gfx/nvn/**'
+      - 'app/**'
+      - 'scripts/**'
+      - '.github/workflows/android-build-optimasi.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: peanuts-native-optimasi-apk
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Siapkan Android local.properties dan NDK 28.2.13676358
+        run: |
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "sdk.dir=$SDK_DIR" > app/local.properties
+          SDKMGR="$(command -v sdkmanager || echo "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMGR" --licenses > /dev/null || true
+          "$SDKMGR" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$SDK_DIR/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Siapkan Rust target aarch64-linux-android
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            "$HOME/.cargo/bin/rustup" target add aarch64-linux-android
+          else
+            rustup target add aarch64-linux-android
+          fi
+
+      - name: Unduh tabel kits/tables
+        run: python3 scripts/tables.py get
+
+      - name: Bangun packer stage Android
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh
+          zsh scripts/ondevice-stage.sh "$RUNNER_TEMP/pack-work"
+
+      - name: Bangun ekstensi Yaz0 (_nxyaz0.so)
+        run: |
+          WORK="$RUNNER_TEMP/pack-work"
+          PY_PREFIX="$WORK/py/prefix"
+          NDK_BIN="$(ls -d "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin | head -1)"
+          OUT="$WORK/stage/python/lib/python3.14/lib-dynload/_nxyaz0.cpython-314-aarch64-linux-android.so"
+          mkdir -p "$(dirname "$OUT")"
+          "$NDK_BIN/clang" --target=aarch64-linux-android33 \
+            -shared -fPIC -O2 -Wall -ffile-prefix-map="$PWD=." \
+            -I"$PY_PREFIX/include/python3.14" \
+            -L"$PY_PREFIX/lib" -lpython3.14 \
+            -Wl,-z,max-page-size=16384 \
+            -o "$OUT" \
+            engine/peanuts/pack_worker/nxyaz0.c
+          "$NDK_BIN/llvm-strip" --strip-debug "$OUT"
+          ls -lh "$OUT"
+
+      - name: Restore development signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/peanuts-d7300-dev.jks
+          key: peanuts-d7300-dev-signing-v1
+
+      - name: Prepare development signing key
+        run: |
+          mkdir -p "$HOME/.android"
+          if [ ! -f "$HOME/.android/peanuts-d7300-dev.jks" ]; then
+            keytool -genkeypair -v \
+              -keystore "$HOME/.android/peanuts-d7300-dev.jks" \
+              -storepass peanuts-dev -keypass peanuts-dev \
+              -alias peanuts-d7300-dev \
+              -dname "CN=Peanuts Native Development, OU=Android, O=Peanuts Native, C=ID" \
+              -keyalg RSA -keysize 2048 -validity 10000
+          fi
+          echo "NX_DEV_SIGN_STORE=$HOME/.android/peanuts-d7300-dev.jks" >> "$GITHUB_ENV"
+          echo "NX_DEV_SIGN_ALIAS=peanuts-d7300-dev" >> "$GITHUB_ENV"
+          echo "NX_DEV_SIGN_PASS=peanuts-dev" >> "$GITHUB_ENV"
+
+      - name: Beri izin eksekusi Gradle Wrapper
+        working-directory: app
+        run: chmod +x ./gradlew
+
+      - name: Build Peanuts Native APK
+        working-directory: app
+        run: |
+          ./gradlew \
+            -PnxApp=peanuts \
+            -PnxAppId=d7300 \
+            -PnxLabel="Peanuts Native D7300" \
+            -PnxVersionCode=${{ github.run_number }} \
+            -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
+            apk
+          mv out/nxnative-android-peanuts.apk out/peanuts-d7300.apk
+
+      - name: Upload APK ke Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: peanuts-native-optimasi-apk
+          path: |
+            app/out/*.apk
+            app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
