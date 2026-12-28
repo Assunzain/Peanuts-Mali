@@ -1450,7 +1450,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > SIZE_MAX || size > UINT64_MAX - addr) return;
     const void *span = nvn_dirty_span((const void *)(uintptr_t)addr, (size_t)size);
     int vp_cache_on = !span && size >= 65536 &&
-        VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 0) != 0;
+        VKA_ENV("DM_VK_MALI_UPLOAD_OPT", V.mali_staging) != 0;
     if (vp_cache_on) {
         uint64_t physical = 0;
         if (nvn_sparse_run(addr, size, &physical)) {
