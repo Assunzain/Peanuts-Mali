@@ -1332,10 +1332,21 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
         }
     }
     if (!nreg) { free(regs); return !ent->full; }
-    if (mali_bc_alias_gpu_locked(cb, src, dst, regs, nreg)) { free(regs); return 1; }
+    if (mali_bc_alias_gpu_locked(cb, src, dst, regs, nreg)) {
+        static _Atomic int ngpu_log;
+        if (atomic_fetch_add(&ngpu_log, 1) < 8)
+            VLOG("Mali BC alias: compute decoded %u regions, src=%llu dst=%llu (%ux%u format %#x)",
+                 nreg, (unsigned long long)src->serial, (unsigned long long)dst->serial,
+                 dst->w, dst->h, dst->d.format);
+        free(regs); return 1;
+    }
 
     VkDeviceSize total = 0;
+    uint64_t output_total = 0;
     for (uint32_t i = 0; i < nreg; i++) {
+        if (regs[i].dst_sz > SIZE_MAX || regs[i].dst_sz > UINT64_MAX - output_total) { free(regs); return 0; }
+        output_total += regs[i].dst_sz;
+        if (output_total > (128ull << 20)) { free(regs); return 0; }   // bound decoded scratch retained until submission completion
         if (total > UINT64_MAX - 15u) { free(regs); return 0; }
         total = (total + 15u) & ~(VkDeviceSize)15u;
         regs[i].cpu_off = total;
@@ -1396,6 +1407,11 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
         dst->gpu_owned = 1;
         vktl_gpu_wrote(&dst->wr_last, &dst->wr_run, vka_frame());
         tf_gpu_wrote_locked(dst);
+        static _Atomic int ncpu_log;
+        if (atomic_fetch_add(&ncpu_log, 1) < 8)
+            VLOG("Mali BC alias: CPU decoded %u regions, src=%llu dst=%llu (%ux%u format %#x)",
+                 nreg, (unsigned long long)src->serial, (unsigned long long)dst->serial,
+                 dst->w, dst->h, dst->d.format);
     }
     return 1;
 }
