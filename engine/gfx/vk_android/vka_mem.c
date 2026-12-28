@@ -1391,12 +1391,27 @@ static int mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
             gpb_pool_place((const void *)(uintptr_t)cur, rem, "Mali guest-to-shadow synchronization");
             done = mali_sync_phys(cur, rem, to_gpu);
             if (done) { cur += done; rem -= done; continue; }
+            static _Atomic unsigned direct_fail_logs;
+            if (atomic_fetch_add_explicit(&direct_fail_logs, 1, memory_order_relaxed) < 32)
+                VRED("Mali shadow sync failed: no direct segment after lazy placement at %#llx+%llu (to_gpu=%d, sparse_mapped=%llu, sparse_hole=%llu, addr_run=%llu)",
+                     (unsigned long long)cur, (unsigned long long)rem, to_gpu,
+                     (unsigned long long)mapped,
+                     (unsigned long long)nvn_sparse_hole_run(cur, rem),
+                     (unsigned long long)vka_addr_run(cur, rem, NULL, NULL));
             return 0;
         }
         if (mapped > rem) mapped = rem;
         gpb_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer synchronization in virtual pool");
         done = mali_sync_phys(physical, mapped, to_gpu);
-        if (!done) return 0;
+        if (!done) {
+            static _Atomic unsigned sparse_fail_logs;
+            if (atomic_fetch_add_explicit(&sparse_fail_logs, 1, memory_order_relaxed) < 32)
+                VRED("Mali shadow sync failed: sparse page has no shadow segment at virtual %#llx -> physical %#llx+%llu (to_gpu=%d, addr_run=%llu)",
+                     (unsigned long long)cur, (unsigned long long)physical,
+                     (unsigned long long)mapped, to_gpu,
+                     (unsigned long long)vka_addr_run(physical, mapped, NULL, NULL));
+            return 0;
+        }
         cur += done; rem -= done;
     }
     return 1;
