@@ -1418,7 +1418,7 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
 }
 static void bc_sync_queue_locked(vka_img *src) { bc_sync_queue_rect_locked(src, NULL); }
 // the queued BC alias writes copied, all at submission start or those a read needs (PR #824)
-static int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where) {
+int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where) {
     if (!g_nbc_sync || !cb) return 1;
     int any_bc = 0, nk = 0, all_ok = 1;
     for (int i = 0; i < g_nbc_sync; i++) {
@@ -1471,6 +1471,7 @@ static int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vk
             }
             if (alias_failed) {
                 all_ok = 0;
+                vka_rp_abort(cb);
                 g_bc_sync[nk++] = ent;
                 if (vka_rp_cb() != cb) {   // readback aborted the command buffer: preserve the rest without recording into it
                     for (int j = i + 1; j < g_nbc_sync; j++) g_bc_sync[nk++] = g_bc_sync[j];
