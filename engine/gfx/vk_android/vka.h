@@ -251,7 +251,8 @@ VkCommandBuffer vka_up_cur(VkCommandBuffer cb);
 void vka_up_flush(void);
 void vka_up_throttle(void);                         // waits while more than DM_VK_UPLOAD_INFLIGHT_MB of batch staging is in flight (no lock held)
 void vka_up_stats(uint64_t *batches, uint64_t *waits, double *wait_ms);
-VkCommandBuffer vka_rp_cb(void);                    // the replay's command buffer being recorded (vka_exec.c; NULL: none)
+VkCommandBuffer vka_rp_cb(void);
+VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb); // ordered host readback for decoded BC alias synchronization                    // the replay's command buffer being recorded (vka_exec.c; NULL: none)
 // One "memory" line each time the replay's own memory (placed pools, images, scratch) has taken DM_VK_MEMLOG MiB more (allocations counted, frees not) (default 512, 0: none; the option img=<s> is the image cache pressure line, vka_tex.c) since the last one: where the memory
 // went in a game that the system stops before its first frame (Mario Kart World 1.8.0 on a 16 GB phone). Values read without the owners' locks (a log line, called under them)
 void vka_mem_grew(uint64_t bytes);
