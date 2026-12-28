@@ -671,9 +671,16 @@ static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; ret
 // transfer-to-host writes, then resume recording in the same command buffer. A normal
 // chunk() submits asynchronously and cannot make host-visible readback data available.
 VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
-    if (!cb || cb != g_cb || !g_slot_i || vka_rp_is_open() || vka_hung()) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!cb || cb != g_cb) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!g_slot_i || vka_rp_is_open() || vka_hung()) {
+        g_cb = VK_NULL_HANDLE;
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
     unsigned k = (g_slot_i - 1) % NSLOT;
-    if (g_slot[k].vf_on) return VK_NOT_READY;
+    if (g_slot[k].vf_on) {
+        g_cb = VK_NULL_HANDLE;
+        return VK_NOT_READY;
+    }
     VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkResult r = g_slot[k].vf ? VK_SUCCESS : vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[k].vf);
     if (r) { g_cb = VK_NULL_HANDLE; return r; }
