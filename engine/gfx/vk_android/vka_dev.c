@@ -942,6 +942,11 @@ static void hang_declare(uint64_t want, uint64_t at, double s, const char *what)
     VRED("GPU hang: the host exits (DM_VK_HANG_EXIT=0 runs on without the GPU)");
     pthread_t th; if (!pthread_create(&th, NULL, hang_exit_main, NULL)) pthread_detach(th);
 }
+void vka_device_hung(const char *what) {
+    if (vka_hung()) return;
+    uint64_t done = vka_done();
+    hang_declare(done + 1, done, vka_hang_ns() / 1e9, what ? what : "a GPU wait timed out");
+}
 
 // A host wait for the timeline. Test switch DM_VK_TL_POLL=1 (live): it reads the counter every 0.25 ms instead of blocking in vkWaitSemaphores (does a driver's
 // blocking wait hold its submissions back? Turnip v32 on KGSL, Ocarina of Time's note)
