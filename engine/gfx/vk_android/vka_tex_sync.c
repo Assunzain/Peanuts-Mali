@@ -626,7 +626,11 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // image retirement
     // fallback for reads the draw/dispatch hook cannot see: a bindless texture-pool handle is read with
     // r[i].tid == 0, so no sampled ID names its BC alias. Drain only what is still queued from earlier
     // submissions, before this submission's commands are recorded; intra-submission ordering is unchanged.
-    bc_sync_flush_locked(cb, NULL, 0, NULL, 0, "submit (previous)");
+    if (!bc_sync_flush_locked(cb, NULL, 0, NULL, 0, "submit (previous)")) {
+        pthread_mutex_unlock(&g_tmu);
+        nvn_pool_use(0);
+        return;   // the replay CB was aborted; do not append this submission's uploads to it
+    }
     int n_up = 0;
     for (int i = 0; i < g_nredo; i++) {   // CPU writes to textures that already have an image (WriteTexels): from now on they follow their storage
         vka_img *im = g_redo[i];   // (NULL: freed while queued, redo_forget_locked)
