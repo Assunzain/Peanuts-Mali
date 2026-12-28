@@ -1364,20 +1364,21 @@ static uint64_t mali_sync_phys(uint64_t addr, uint64_t size, int to_gpu) {
     }
     return size;
 }
-static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
-    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+static int mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return 0;
     uint64_t cur = addr, rem = size;
     while (rem) {
         uint64_t done = mali_sync_phys(cur, rem, to_gpu);
         if (done) { cur += done; rem -= done; continue; }
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
-        if (!mapped) break;
+        if (!mapped) return 0;
         if (mapped > rem) mapped = rem;
         gpb_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer synchronization in virtual pool");
         done = mali_sync_phys(physical, mapped, to_gpu);
-        if (!done) break;
+        if (!done) return 0;
         cur += done; rem -= done;
     }
+    return 1;
 }
 typedef struct { uint64_t lo, hi, fence; } mali_auth_range;
 static pthread_mutex_t g_mali_auth_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1405,7 +1406,7 @@ static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range
     if (n && rem) atomic_store_explicit(&g_mali_auth_oom, 1, memory_order_release);
     return n;
 }
-static void mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
+static int mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
     uint64_t cur = lo;
     while (cur < hi) {
         uint64_t next = hi, gap = 0;
@@ -1416,15 +1417,18 @@ static void mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
             else next = g_mali_auth[i].hi < hi ? g_mali_auth[i].hi : hi;
         } else gap = hi - cur;
         pthread_mutex_unlock(&g_mali_auth_mu);
-        if (gap) mali_sync_dir(cur, gap, 1);
-        if (next <= cur) break;
+        if (gap && !mali_sync_dir(cur, gap, 1)) return 0;
+        if (next <= cur) return 0;
         cur = next;
     }
+    return 1;
 }
-void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size || size > UINT64_MAX - addr || atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return;
+int vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr || atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 0;
     mali_auth_range spans[16]; int n = mali_auth_resolve_spans(addr, size, spans);
-    for (int i = 0; i < n; i++) mali_sync_preserve_auth_one(spans[i].lo, spans[i].hi);
+    if (!n) return 0;
+    for (int i = 0; i < n; i++) if (!mali_sync_preserve_auth_one(spans[i].lo, spans[i].hi)) return 0;
+    return 1;
 }
 typedef struct { uint64_t addr, size, stamp; const void *span; } mali_ro_cache_ent;
 typedef struct { uint64_t addr, size, stamp, vgen; uint8_t valid; } mali_vp_ro_cache_ent;
@@ -1451,8 +1455,8 @@ static void mali_ro_cache_invalidate(uint64_t addr, uint64_t size) {
         g_mali_vp_ro_cache[i].valid = 0;
     pthread_mutex_unlock(&g_mali_ro_mu);
 }
-void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size || size > SIZE_MAX || size > UINT64_MAX - addr) return;
+int vka_mali_sync_ro(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || size > SIZE_MAX || size > UINT64_MAX - addr) return 0;
     const void *span = nvn_dirty_span((const void *)(uintptr_t)addr, (size_t)size);
     int vp_cache_on = !span && size >= 65536 &&
         VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 0) != 0;
@@ -1471,7 +1475,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
                 }
             }
             pthread_mutex_unlock(&g_mali_ro_mu);
-            if (hit) return;
+            if (hit) return 1;
         } else {
             vp_cache_on = 0;
         }
@@ -1488,13 +1492,13 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
             }
         }
         pthread_mutex_unlock(&g_mali_ro_mu);
-        if (hit) return;
+        if (hit) return 1;
     }
     /* Serialize a changed host upload after earlier GPU readers of this allocation. */
     uint64_t fence = vka_fence_queued();
-    if (!vka_wait_done(fence, vka_hang_ns()) || vka_hung()) return;
+    if (!vka_wait_done(fence, vka_hang_ns()) || vka_hung()) return 0;
     if (span) stamp = nvn_dirty_now();
-    vka_mali_sync_to_gpu_preserve_auth(addr, size);
+    if (!vka_mali_sync_to_gpu_preserve_auth(addr, size)) return 0;
     if (span) {
         nvn_dirty_protect((const void *)(uintptr_t)addr, (size_t)size);
         pthread_mutex_lock(&g_mali_ro_mu);
@@ -1509,6 +1513,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
             (mali_vp_ro_cache_ent){addr, size, stamp, vgen, 1};
         pthread_mutex_unlock(&g_mali_ro_mu);
     }
+    return 1;
 }
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
