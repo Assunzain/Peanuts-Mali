@@ -392,13 +392,6 @@ static int init_once(void) {
     VLOG("driver: %s (%s), driver ID %d, conformance %u.%u.%u.%u, driver version %#x; %s", pdr.driverName, pdr.driverInfo, pdr.driverID, pdr.conformanceVersion.major,
          pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch, V.props.driverVersion, vka_driver_tag() ? "custom (DM_VK_DRIVER)" : "the system's");
     V.driver_id = (int)pdr.driverID;
-    /* Experimental Mali shadow/staging stays off by default: on the tested
-     * PanVK/Mali-G615 device it corrupts rendering. DM_VK_MALI_STAGING=1
-     * opts in for diagnostics; non-Mali GPUs never use this path. */
-    { const char *mali_stage = getenv("DM_VK_MALI_STAGING");
-      V.mali_staging = V.props.vendorID == 0x13B5 &&
-                       mali_stage && *mali_stage && strcmp(mali_stage, "0");
-      if (V.mali_staging) VLOG("Mali shadow/staging explicitly enabled (DM_VK_MALI_STAGING=1); experimental"); }
     // DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got
     if (getenv("DM_VK_TU_FLUSHALL") && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) VLOG("DM_VK_TU_FLUSHALL: TU_DEBUG=%s", getenv("TU_DEBUG") ? getenv("TU_DEBUG") : "(unset)");
     // DM_VK_IR3_NOPREAMBLE=1 (a game option) has the launcher put IR3_SHADER_DEBUG=nopreamble in the environment (GameActivity.settingsEnv): say what Turnip got
@@ -481,6 +474,20 @@ static int init_once(void) {
             if (x_fd && vka_fd_enabled()) { V.fd_alias = vka_fd_probe(&vk, V.pd, V.dev, &V.memp, V.bda, why, sizeof why); VLOG("exported guest memory alias: %s (%s)", V.fd_alias ? "on" : "unavailable", why); }
         }
     }
+
+    /* Select shadow staging only as the Mali compatibility fallback. The
+     * tested PanVK/Mali-G615 has a working native placed-map path; forcing
+     * staging there corrupts rendering. The system Mali driver can use this
+     * fallback only when neither native placed maps nor exported aliases work.
+     * DM_VK_MALI_STAGING=0 keeps the fallback disabled for diagnostics. */
+    { const char *mali_stage = getenv("DM_VK_MALI_STAGING");
+      int mali = V.props.vendorID == 0x13B5;
+      int fallback = mali && !V.placed && !V.fd_alias;
+      V.mali_staging = fallback && (!mali_stage || !*mali_stage || strcmp(mali_stage, "0"));
+      if (V.mali_staging)
+          VLOG("Mali shadow/staging enabled as no-native-map fallback (DM_VK_MALI_STAGING=0: off); validate before gameplay");
+      else if (mali && !fallback)
+          VLOG("Mali shadow/staging off: native guest memory path available (placed=%d, exported alias=%d)", V.placed, V.fd_alias); }
 
     V.upload_type = V.guest_type;
     V.local_type = vka_mem_type(~0u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0);
