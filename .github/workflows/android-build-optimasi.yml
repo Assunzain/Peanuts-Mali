@@ -113,7 +113,7 @@ jobs:
             -PnxApp=peanuts \
             -PnxAppId=d7300 \
             -PnxLabel="Peanuts Native D7300" \
-            -PnxVersionCode=${{ github.run_number }} \
+            -PnxVersionCode=$((202612280 + ${{ github.run_number }})) \
             -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
             apk
           mv out/nxnative-android-peanuts.apk out/peanuts-d7300.apk
