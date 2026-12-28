@@ -1374,7 +1374,14 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             size_t wb = row, srow = S.copy_stride ? (size_t)S.copy_stride : wb, simg = S.copy_img_stride ? (size_t)S.copy_img_stride : srow * rows;
             for (int z = 0; z < nz; z++) for (size_t y = 0; y < rows; y++) { VkBufferCopy bc = {s.off + (z * rows + y) * wb, o + z * simg + y * srow, wb}; vk.vkCmdCopyBuffer(g_cb, s.buf, b, 1, &bc); }
         }
-        if (V.mali_staging) vka_mali_auth_mark_gpu(c->src, span);
+        if (V.mali_staging) {
+            size_t written = (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
+            size_t dst_row = S.copy_stride ? (size_t)S.copy_stride : written;
+            size_t dst_img = S.copy_img_stride ? (size_t)S.copy_img_stride : dst_row * rows;
+            for (int z = 0; z < nz; z++)
+                for (size_t y = 0; y < rows; y++)
+                    vka_mali_auth_mark_gpu(c->src + (uint64_t)z * dst_img + y * dst_row, written);
+        }
     }
     g_stat_ops++;
     vka_barrier(g_cb);
