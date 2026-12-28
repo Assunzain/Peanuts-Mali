@@ -1350,31 +1350,48 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     // Mali shadow pools are split into independent VkBuffers. Gather a multi-segment
     // buffer-to-texture source into one scratch buffer instead of rejecting the whole copy.
     if (to_tex && V.mali_staging) vka_mali_sync_ro(c->src, span);
-    // If this is a virtual-pool range, bind its physical shadow pieces in virtual order
-    // as one sparse VkBuffer. A linear walk of guest addresses is not valid across
-    // non-contiguous physical pool mappings.
-    if (!direct && to_tex && V.mali_staging)
-        direct = vka_vwin_run(c->src, span, &b, &o) == span;
+    // The system Mali driver on this device has no sparse buffer binding. Never
+    // construct a virtual-window VkBuffer here: gather each mapped physical run into
+    // ordinary scratch memory in virtual-address order. Unmapped virtual-pool pages
+    // have NVN zero-read semantics, so their scratch bytes remain zero.
     vka_span s = {0};
     VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
     int gathered = 0;
     if (!direct && to_tex && V.mali_staging) {
-        if (!vka_scratch((size_t)span, al * 16, &s)) return;
-        uint64_t done = 0;
+        size_t scratch_size = (size_t)((span + 3u) & ~3ull);
+        if (!vka_scratch(scratch_size, al * 16, &s)) return;
+        vk.vkCmdFillBuffer(g_cb, s.buf, s.off, scratch_size, 0);
+        vka_barrier(g_cb);
+        uint64_t done = 0, holes = 0;
         while (done < span) {
             VkBuffer part; VkDeviceSize po;
             uint64_t run = vka_gpu_addr_run(c->src + done, span - done, &part, &po);
-            if (!run) {
+            if (run) {
+                VkBufferCopy bc = {po, s.off + done, run};
+                vk.vkCmdCopyBuffer(g_cb, part, s.buf, 1, &bc);
+                done += run;
+                continue;
+            }
+            // A zero run is a legitimate hole only when the NVN virtual-pool page
+            // table also says it is unmapped. If it is mapped, placement failed:
+            // do not silently substitute zeros for live guest data.
+            uint64_t physical = 0;
+            uint64_t mapped = nvn_sparse_run(c->src + done, span - done, &physical);
+            if (mapped) {
                 static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8)
-                    VRED("Mali shadow copy %#llx+%llu: no GPU-visible segment at +%llu; texture copy skipped",
-                         (unsigned long long)c->src, (unsigned long long)span, (unsigned long long)done);
+                    VRED("Mali shadow copy %#llx+%llu: mapped virtual page %#llx -> %#llx has no GPU-visible backing; texture copy skipped",
+                         (unsigned long long)c->src, (unsigned long long)span,
+                         (unsigned long long)(c->src + done), (unsigned long long)physical);
                 return;
             }
-            VkBufferCopy bc = {po, s.off + done, run};
-            vk.vkCmdCopyBuffer(g_cb, part, s.buf, 1, &bc);
-            done += run;
+            uint64_t page_left = 0x1000 - ((c->src + done) & 0xfffull);
+            uint64_t skip = page_left < span - done ? page_left : span - done;
+            done += skip; holes += skip;
         }
         vka_barrier(g_cb);
+        if (holes) { static _Atomic int nh; if (atomic_fetch_add(&nh, 1) < 8)
+            VLOG("Mali shadow texture upload %#llx+%llu: zero-filled %llu unmapped virtual-pool bytes",
+                 (unsigned long long)c->src, (unsigned long long)span, (unsigned long long)holes); }
         b = s.buf; o = s.off; gathered = 1;
     }
     if (!direct && !gathered) {
