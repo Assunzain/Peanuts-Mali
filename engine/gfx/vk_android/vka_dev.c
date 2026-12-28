@@ -392,12 +392,13 @@ static int init_once(void) {
     VLOG("driver: %s (%s), driver ID %d, conformance %u.%u.%u.%u, driver version %#x; %s", pdr.driverName, pdr.driverInfo, pdr.driverID, pdr.conformanceVersion.major,
          pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch, V.props.driverVersion, vka_driver_tag() ? "custom (DM_VK_DRIVER)" : "the system's");
     V.driver_id = (int)pdr.driverID;
-    /* Mali-only default. DM_VK_MALI_STAGING=0 is an explicit opt-out.
-     * Never enable the experimental shadow-memory path on non-Mali GPUs. */
+    /* Experimental Mali shadow/staging stays off by default: on the tested
+     * PanVK/Mali-G615 device it corrupts rendering. DM_VK_MALI_STAGING=1
+     * opts in for diagnostics; non-Mali GPUs never use this path. */
     { const char *mali_stage = getenv("DM_VK_MALI_STAGING");
       V.mali_staging = V.props.vendorID == 0x13B5 &&
-                       (!mali_stage || !*mali_stage || strcmp(mali_stage, "0"));
-      if (V.mali_staging) VLOG("Mali shadow/staging enabled (DM_VK_MALI_STAGING=0: off); experimental until device validation"); }
+                       mali_stage && *mali_stage && strcmp(mali_stage, "0");
+      if (V.mali_staging) VLOG("Mali shadow/staging explicitly enabled (DM_VK_MALI_STAGING=1); experimental"); }
     // DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got
     if (getenv("DM_VK_TU_FLUSHALL") && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) VLOG("DM_VK_TU_FLUSHALL: TU_DEBUG=%s", getenv("TU_DEBUG") ? getenv("TU_DEBUG") : "(unset)");
     // DM_VK_IR3_NOPREAMBLE=1 (a game option) has the launcher put IR3_SHADER_DEBUG=nopreamble in the environment (GameActivity.settingsEnv): say what Turnip got
