@@ -1406,10 +1406,26 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     vka_mali_sync_invalidate_range(addr, size);
     mali_sync_dir(addr, size, 1);
 }
+static int mali_auth_direct_spans(uint64_t addr, uint64_t size, mali_auth_range out[16]) {
+    uint64_t cur = addr, rem = size;
+    int n = 0;
+    while (rem) {
+        VkBuffer buf;
+        VkDeviceSize off;
+        uint64_t run = vka_addr_run(cur, rem, &buf, &off);
+        if (!run) return 0;
+        if (run > rem) run = rem;
+        if (n == 16) return 0;
+        out[n++] = (mali_auth_range){cur, cur + run, 0};
+        cur += run;
+        rem -= run;
+    }
+    return n;
+}
 static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range out[16]) {
     if (!size || size > UINT64_MAX - addr) return 0;
-    uint64_t end = addr + size;
-    if (vka_addr(addr, 1, NULL, NULL, NULL)) { out[0] = (mali_auth_range){addr, end, 0}; return 1; }
+    int direct = mali_auth_direct_spans(addr, size, out);
+    if (direct) return direct;
     // Ordinary guest pools can be lazy-placed on first GPU use. The sparse
     // virtual-pool path below resolves virtual pages separately and must not
     // attempt to place the inaccessible reservation itself.
@@ -1417,10 +1433,8 @@ static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range
     if (!nvn_sparse_run(addr, size, &first_phys) &&
         !nvn_sparse_hole_run(addr, size)) {
         gpb_pool_place((const void *)(uintptr_t)addr, size, "Mali texture upload source");
-        if (vka_addr(addr, 1, NULL, NULL, NULL)) {
-            out[0] = (mali_auth_range){addr, end, 0};
-            return 1;
-        }
+        direct = mali_auth_direct_spans(addr, size, out);
+        if (direct) return direct;
     }
     int n = 0; uint64_t cur = addr, rem = size;
     while (rem) {
