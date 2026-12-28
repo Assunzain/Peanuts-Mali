@@ -1345,12 +1345,38 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     int is3d = im->depth > 1 || c->tex->d.target == NVN_TEXTURE_TARGET_3D, nz = c->r.depth > 0 ? c->r.depth : 1;
     if (row % f->bpb) { VRED_ONCE("buffer copy row stride %zu is not a whole number of %u-byte blocks", row, f->bpb); return; }
     uint64_t span = img * (size_t)(nz - 1) + row * (rows - 1) + (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
-    VkBuffer b; VkDeviceSize o;
-    if (!vka_gpu_addr(c->src, span, &b, &o)) { static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span); return; }   // resolve virtual pool buffers
-    // A Mali shadow buffer is a separate Vulkan allocation: reconcile guest CPU writes before GPU reads.
+    VkBuffer b = VK_NULL_HANDLE; VkDeviceSize o = 0;
+    int direct = vka_gpu_addr(c->src, span, &b, &o);
+    // Mali shadow pools are split into independent VkBuffers. Gather a multi-segment
+    // buffer-to-texture source into one scratch buffer instead of rejecting the whole copy.
     if (to_tex && V.mali_staging) vka_mali_sync_ro(c->src, span);
-    vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
-    int bounce = o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
+    vka_span s = {0};
+    VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
+    int gathered = 0;
+    if (!direct && to_tex && V.mali_staging) {
+        if (!vka_scratch((size_t)span, al * 16, &s)) return;
+        uint64_t done = 0;
+        while (done < span) {
+            VkBuffer part; VkDeviceSize po;
+            uint64_t run = vka_gpu_addr_run(c->src + done, span - done, &part, &po);
+            if (!run) {
+                static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8)
+                    VRED("Mali shadow copy %#llx+%llu: no GPU-visible segment at +%llu; texture copy skipped",
+                         (unsigned long long)c->src, (unsigned long long)span, (unsigned long long)done);
+                return;
+            }
+            VkBufferCopy bc = {po, s.off + done, run};
+            vk.vkCmdCopyBuffer(g_cb, part, s.buf, 1, &bc);
+            done += run;
+        }
+        vka_barrier(g_cb);
+        b = s.buf; o = s.off; gathered = 1;
+    }
+    if (!direct && !gathered) {
+        static _Atomic int nr; if (atomic_fetch_add(&nr, 1) < 8) VRED("%s at %#llx (%llu bytes) is not in placed guest RAM", to_tex ? "buffer → texture copy source" : "texture → buffer copy destination", (unsigned long long)c->src, (unsigned long long)span);
+        return;
+    }
+    int bounce = gathered || o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
     if (bounce) {
         size_t wb = (size_t)((c->r.width + f->bw - 1) / f->bw) * f->bpb;
         if (!vka_scratch(wb * rows * (size_t)nz, al * 16, &s)) return;
