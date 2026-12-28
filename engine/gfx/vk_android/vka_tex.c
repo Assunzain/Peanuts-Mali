@@ -1210,11 +1210,21 @@ static int mali_bc_alias_gpu_locked(VkCommandBuffer cb, vka_img *src, vka_img *d
                                     bc_alias_reg *regs, uint32_t nreg) {
     if (!VKA_ENV("DM_VK_BC_GPU", 1) || !vka_bc_gpu_supported(dst->d.format)) return 0;
     VkDeviceSize align = V.sb_align ? V.sb_align : 16;
+    uint64_t temp_total = 0;
     for (uint32_t i = 0; i < nreg; i++) {
         bc_alias_reg *r = &regs[i];
         if (r->src_sz > V.props.limits.maxStorageBufferRange ||
             r->dst_sz > V.props.limits.maxStorageBufferRange ||
-            !vka_scratch((size_t)r->src_sz, align, &r->s_in) ||
+            r->src_sz > SIZE_MAX || r->dst_sz > SIZE_MAX ||
+            r->src_sz > UINT64_MAX - temp_total) return 0;
+        temp_total += r->src_sz;
+        if (r->dst_sz > UINT64_MAX - temp_total) return 0;
+        temp_total += r->dst_sz;
+        if (temp_total > (128ull << 20)) return 0;
+    }
+    for (uint32_t i = 0; i < nreg; i++) {
+        bc_alias_reg *r = &regs[i];
+        if (!vka_scratch((size_t)r->src_sz, align, &r->s_in) ||
             !vka_scratch((size_t)r->dst_sz, align, &r->s_out)) return 0;
     }
     for (uint32_t i = 0; i < nreg; i++) {
@@ -1358,7 +1368,7 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
     for (uint32_t i = 0; i < nreg; i++) {
         bc_alias_reg *r = &regs[i];
         vka_span out;
-        if (!vka_scratch((size_t)r->dst_sz, 16, &out) ||
+        if (r->dst_sz > SIZE_MAX || !vka_scratch((size_t)r->dst_sz, 16, &out) ||
             vka_bc_decode_alias(dst->d.format, hb.p + r->cpu_off, out.ptr,
                                 r->px.w, r->px.h, dst_snorm)) {
             all_ok = 0; continue;
