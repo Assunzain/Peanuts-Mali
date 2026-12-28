@@ -678,13 +678,18 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
                              : vk.vkCreateFence(V.dev, &fi, NULL, &alias_fence);
     if (r) return r;
 
+    // Match the replay submission boundary: deferred UBO/dispatch work and upload batches
+    // must be recorded/queued before the transfer-to-host barrier, never after it.
+    vka_ub_flush();
+    vka_disp_settle(cb);
+    vka_up_flush();
+    vka_up_throttle();
     vka_gbar_settle(cb);
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
                           .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
                           .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
                             0, 1, &mb, 0, NULL, 0, NULL);
-    vka_up_flush();
     vka_enc_sync();
 
     r = vk.vkEndCommandBuffer(cb);
@@ -699,8 +704,9 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
     if (r) return r;
 
     // Continue this submission in the same CB with fresh cached state.
-    vka_draw_cb_switch(cb);
     vka_gbar_cb(cb);
+    vka_draw_cb_switch(cb);
+    vka_gp_part(cb);
     return VK_SUCCESS;
 }
 
