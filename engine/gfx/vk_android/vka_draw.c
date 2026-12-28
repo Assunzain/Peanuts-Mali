@@ -2218,12 +2218,15 @@ static int rp_keeps(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
 }
 // Pending BC alias copies this draw or dispatch reads, made before it. While the pass stays open for the draw, its own colour targets stay queued until it ends
 // (bc_sync_kept_locked): sampling one of them through its compressed view does not end the pass. Any other match ends it and is copied (with the targets, as the pass is then over).
-static void bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const char *where) {
-    if (!vka_tex_bc_sync_any_pending()) return;
+static int bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const char *where) {
+    if (!vka_tex_bc_sync_any_pending()) return 1;
     int n = bc_sync_sampled_ids(sh, g_bc_sampled_ids);
-    if (!vka_tex_bc_sync_reads_pending(g_bc_sampled_ids, n, R.cim, keep_pass && R.on ? R.nci : 0)) return;
+    if (!vka_tex_bc_sync_reads_pending(g_bc_sampled_ids, n, R.cim, keep_pass && R.on ? R.nci : 0)) return 1;
     if (R.on) vka_rp_end();   // finish writes to an alias before copying it for this compressed read
-    vka_tex_bc_sync_flush_reads(g_cb, g_bc_sampled_ids, n, NULL, 0, where);
+    VkCommandBuffer cb = vka_rp_cb();
+    if (!cb) return 0;
+    vka_tex_bc_sync_flush_reads(cb, g_bc_sampled_ids, n, NULL, 0, where);
+    return vka_rp_cb() != VK_NULL_HANDLE;
 }
 
 
@@ -3176,7 +3179,7 @@ DRAW_STEP int draw_pass_prepare(draw_st *c) {
             if (R.on) vka_rp_end();   // sampled images that need first-use work are prepared outside the pass
             make_sampled_images(sh, 0);
         }
-        bc_sync_reads(sh, !images_pending && rp_keeps(rt, has_rt, sc, has_sc, d), "draw sampled texture");   // (images_pending: the pass ends below anyway, so its targets are copied too)
+        if (!bc_sync_reads(sh, !images_pending && rp_keeps(rt, has_rt, sc, has_sc, d), "draw sampled texture")) return 0;   // the readback failed: do not record into the ended CB
     }
     if (images_pending) { vka_rp_end(); make_images(d, sh, 0); }
 
@@ -3982,7 +3985,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     walk_all(d, sh);
     if (vka_tex_bc_sync_any_pending() || make_sampled_images(sh, 1)) {   // sampled images and their BC alias writes before the dispatch's writes (PR #824)
         make_sampled_images(sh, 0);
-        bc_sync_reads(sh, 0, "dispatch sampled texture");   // (no pass is open: vka_rp_end above)
+        if (!bc_sync_reads(sh, 0, "dispatch sampled texture")) return;   // the readback failed: do not record into the ended CB
     }
     if (vka_rs_on()) rs_fetch_fix(sh, d);   // DM_RES_SCALE: a shader that fetches by pixel sees its 2D textures at one scale
     if (g_do_nk || g_do_all) dobj_note(sh[5]->key, g_wk.r[5], g_wk.n[5]);   // DM_VK_DISP_OBJ (g_do_nk -1: not read yet)
