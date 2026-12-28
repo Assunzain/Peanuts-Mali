@@ -166,6 +166,31 @@ uint64_t nvn_sparse_run(uint64_t a, uint64_t n, uint64_t *physical) {
     pthread_mutex_unlock(&g_vp_mu);
     return run;
 }
+
+// A zero-backed hole inside a live sparse virtual pool. NVN reads these pages as
+// zero; callers must distinguish them from addresses that are not virtual-pool
+// memory, and must never try to dereference the PROT_NONE reservation.
+uint64_t nvn_sparse_hole_run(uint64_t a, uint64_t n) {
+    if (!nvn_sparse_has() || !n) return 0;
+    pthread_mutex_lock(&g_vp_mu);
+    struct vpool *v = vpool_at(NULL, a);
+    uint64_t run = 0;
+    if (v) {
+        uint64_t offset = a - (uint64_t)(uintptr_t)v->base;
+        uint64_t cap = v->len < v->size ? v->len : v->size;
+        uint64_t limit = offset < cap ? cap - offset : 0;
+        if (n > limit) n = limit;
+        while (run < n) {
+            uint64_t at = offset + run;
+            const vpte *entry = vpt_get(v, at);
+            if (entry && entry->phys) break;
+            uint64_t bytes = 0x1000 - (at & 0xfff);
+            run += bytes < n - run ? bytes : n - run;
+        }
+    }
+    pthread_mutex_unlock(&g_vp_mu);
+    return run;
+}
 int nvn_sparse_runs(uint64_t *vlo, uint64_t *vhi, uint64_t *plo, int max) {
     if (!nvn_sparse_has() || max <= 0) return 0;
     pthread_mutex_lock(&g_vp_mu);
