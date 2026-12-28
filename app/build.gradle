@@ -39,8 +39,12 @@ if (nxVersionCode == null) {
     }
 }
 def signStore = System.getenv('NX_SIGN_STORE'), signAlias = System.getenv('NX_SIGN_ALIAS'), signPass = System.getenv('NX_SIGN_PASS')
+def devSignStore = System.getenv('NX_DEV_SIGN_STORE'), devSignAlias = System.getenv('NX_DEV_SIGN_ALIAS'), devSignPass = System.getenv('NX_DEV_SIGN_PASS')
+def nxDevSigning = !nxRelease && devSignStore && devSignAlias && devSignPass && new File(devSignStore).isFile()
 if (nxRelease && !(signStore && signAlias && signPass && new File(signStore).isFile()))
     throw new GradleException('nxRelease needs the release key: NX_SIGN_STORE (an existing keystore), NX_SIGN_ALIAS and NX_SIGN_PASS')
+if (!nxRelease && [devSignStore, devSignAlias, devSignPass].any { it } && !nxDevSigning)
+    throw new GradleException('Development signing needs NX_DEV_SIGN_STORE, NX_DEV_SIGN_ALIAS and NX_DEV_SIGN_PASS with an existing keystore')
 // Android 12 support (upstream v0.3.41's -PnxMinSdk switch, groundwork there): the APK's minSdk is 31 (Android 12/12L) by default here, where
 // upstream keeps 33. -PnxMinSdk=32 or 33 raises it again; only 31..33 are accepted. The launcher runs on 31/32 (every API 33 call has a SDK_INT guard, lint's
 // NewApi check finds none unguarded: packer/tests/test_android_api31.py); games still need Android 13 or a Vulkan 1.3 driver (Readiness's android.sdk row)
@@ -554,13 +558,14 @@ android {
     }
     signingConfigs {
         if (nxRelease) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }
+        if (nxDevSigning) dev { storeFile file(devSignStore); storePassword devSignPass; keyAlias devSignAlias; keyPassword devSignPass }
     }
     buildTypes {
         debug { jniDebuggable true }
         release {
             minifyEnabled false
             debuggable !nxRelease       // bring-up builds: run-as and the app's files stay reachable over adb; the release is not debuggable
-            signingConfig nxRelease ? signingConfigs.live : signingConfigs.debug
+            signingConfig nxRelease ? signingConfigs.live : (nxDevSigning ? signingConfigs.dev : signingConfigs.debug)
         }
     }
     externalNativeBuild {
