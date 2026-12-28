@@ -75,6 +75,8 @@ uint64_t vka_mem_gen(void) { return atomic_load_explicit(&g_sg_gen, memory_order
 // sparse pool helpers and pair generation (segments + virtual-pool mappings)
 int nvn_sparse_has(void);
 uint64_t nvn_sparse_gen(void);
+int nvn_sparse_since(const void *pool, uint64_t addr, uint64_t size, uint64_t gen, uint64_t stamp);
+void nvn_sparse_protect(const void *pool, uint64_t addr, uint64_t size);
 int nvn_sparse_runs(uint64_t *vlo, uint64_t *vhi, uint64_t *plo, int max);
 vka_gmem_gen_t vka_gmem_gen(void) { return (vka_gmem_gen_t){atomic_load_explicit(&g_sg_gen, memory_order_acquire), nvn_sparse_gen()}; }
 
@@ -1420,9 +1422,16 @@ void vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
     for (int i = 0; i < n; i++) mali_sync_preserve_auth_one(spans[i].lo, spans[i].hi);
 }
 typedef struct { uint64_t addr, size, stamp; const void *span; } mali_ro_cache_ent;
+typedef struct { uint64_t addr, size, stamp, vgen; uint8_t valid; } mali_vp_ro_cache_ent;
 static pthread_mutex_t g_mali_ro_mu = PTHREAD_MUTEX_INITIALIZER;
 static mali_ro_cache_ent g_mali_ro_cache[512];
 static unsigned g_mali_ro_next;
+/* Virtual-pool addresses cannot be tracked by nvn_dirty_span: their physical pages
+ * are reached through the sparse page table. Keep exact upload ranges and validate
+ * both page-table generation and dirty-page stamps before reusing them. */
+#define MALI_VP_RO_CACHE_SIZE 256
+static mali_vp_ro_cache_ent g_mali_vp_ro_cache[MALI_VP_RO_CACHE_SIZE];
+static unsigned g_mali_vp_ro_next;
 static void mali_ro_cache_invalidate(uint64_t addr, uint64_t size) {
     if (!size || size > UINT64_MAX - addr) return;
     uint64_t end = addr + size;
@@ -1431,11 +1440,36 @@ static void mali_ro_cache_invalidate(uint64_t addr, uint64_t size) {
         mali_ro_cache_ent *e = &g_mali_ro_cache[i];
         if (e->span && e->addr < end && addr < e->addr + e->size) memset(e, 0, sizeof *e);
     }
+    /* A GPU write may name a physical page behind any virtual-pool range.
+     * Conservatively invalidate all sparse entries rather than risk stale aliases. */
+    for (unsigned i = 0; i < MALI_VP_RO_CACHE_SIZE; i++)
+        g_mali_vp_ro_cache[i].valid = 0;
     pthread_mutex_unlock(&g_mali_ro_mu);
 }
 void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > SIZE_MAX || size > UINT64_MAX - addr) return;
     const void *span = nvn_dirty_span((const void *)(uintptr_t)addr, (size_t)size);
+    int vp_cache_on = !span && size >= 65536 &&
+        VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 0) != 0;
+    if (vp_cache_on) {
+        uint64_t physical = 0;
+        if (nvn_sparse_run(addr, size, &physical)) {
+            int hit = 0;
+            pthread_mutex_lock(&g_mali_ro_mu);
+            for (unsigned i = 0; i < MALI_VP_RO_CACHE_SIZE; i++) {
+                mali_vp_ro_cache_ent *e = &g_mali_vp_ro_cache[i];
+                if (e->valid && e->addr == addr && e->size == size &&
+                    !nvn_sparse_since(NULL, addr, size, e->vgen, e->stamp)) {
+                    hit = 1;
+                    break;
+                }
+            }
+            pthread_mutex_unlock(&g_mali_ro_mu);
+            if (hit) return;
+        } else {
+            vp_cache_on = 0;
+        }
+    }
     uint64_t stamp = 0; int hit = 0;
     if (span) {
         pthread_mutex_lock(&g_mali_ro_mu);
@@ -1459,6 +1493,14 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
         nvn_dirty_protect((const void *)(uintptr_t)addr, (size_t)size);
         pthread_mutex_lock(&g_mali_ro_mu);
         g_mali_ro_cache[g_mali_ro_next++ & 511] = (mali_ro_cache_ent){addr, size, stamp, span};
+        pthread_mutex_unlock(&g_mali_ro_mu);
+    } else if (vp_cache_on) {
+        uint64_t vgen = nvn_sparse_gen();
+        stamp = nvn_dirty_now();
+        nvn_sparse_protect(NULL, addr, size);
+        pthread_mutex_lock(&g_mali_ro_mu);
+        g_mali_vp_ro_cache[g_mali_vp_ro_next++ % MALI_VP_RO_CACHE_SIZE] =
+            (mali_vp_ro_cache_ent){addr, size, stamp, vgen, 1};
         pthread_mutex_unlock(&g_mali_ro_mu);
     }
 }
