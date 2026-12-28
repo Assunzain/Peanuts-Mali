@@ -1325,6 +1325,8 @@ int vka_gpu_addr(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) 
 int plat_mem_read(uint64_t addr, void *buf, size_t len);
 uint64_t dm_guest_unmapped(uintptr_t addr, uint64_t len);
 // Mali staging synchronization. The caller owns submission ordering; these routines only move bytes.
+// Place ordinary NVN guest pools for Mali staging without forcing cross-part joins.
+void gpb_pool_place(const void *addr, uint64_t len, const char *why);
 static uint64_t mali_sync_phys(uint64_t addr, uint64_t size, int to_gpu) {
     uint64_t cur = addr, rem = size;
     while (rem) {
@@ -1373,9 +1375,17 @@ static int mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
         if (!mapped) {
             uint64_t hole = nvn_sparse_hole_run(cur, rem);
-            if (!hole) return 0;
-            cur += hole; rem -= hole;
-            continue;
+            if (hole) {
+                cur += hole; rem -= hole;
+                continue;
+            }
+            // Not a sparse virtual address: it may be an ordinary lazy NVN pool
+            // whose Mali shadow segment has not been created yet. Place without
+            // joining adjacent parts, then retry the direct guest address.
+            gpb_pool_place((const void *)(uintptr_t)cur, rem, "Mali guest-to-shadow synchronization");
+            done = mali_sync_phys(cur, rem, to_gpu);
+            if (done) { cur += done; rem -= done; continue; }
+            return 0;
         }
         if (mapped > rem) mapped = rem;
         gpb_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer synchronization in virtual pool");
@@ -1400,6 +1410,18 @@ static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range
     if (!size || size > UINT64_MAX - addr) return 0;
     uint64_t end = addr + size;
     if (vka_addr(addr, 1, NULL, NULL, NULL)) { out[0] = (mali_auth_range){addr, end, 0}; return 1; }
+    // Ordinary guest pools can be lazy-placed on first GPU use. The sparse
+    // virtual-pool path below resolves virtual pages separately and must not
+    // attempt to place the inaccessible reservation itself.
+    uint64_t first_phys = 0;
+    if (!nvn_sparse_run(addr, size, &first_phys) &&
+        !nvn_sparse_hole_run(addr, size)) {
+        gpb_pool_place((const void *)(uintptr_t)addr, size, "Mali texture upload source");
+        if (vka_addr(addr, 1, NULL, NULL, NULL)) {
+            out[0] = (mali_auth_range){addr, end, 0};
+            return 1;
+        }
+    }
     int n = 0; uint64_t cur = addr, rem = size;
     while (rem) {
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
