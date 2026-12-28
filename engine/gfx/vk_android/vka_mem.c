@@ -576,23 +576,20 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     if (V.mali_staging) {
         if (!(s.buf = seg_buffer(n))) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkCreateBuffer failed", (unsigned long)lo, (unsigned long long)n); return 0; }
         VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, s.buf, &mr);
-        int want_cached = VKA_ENV("DM_VK_MALI_HOST_CACHED", 0) != 0;
-        uint32_t mt = UINT32_MAX, mt_cached = UINT32_MAX, mt_visible = UINT32_MAX;
-        for (uint32_t i = 0; i < V.memp.memoryTypeCount; i++) {
-            if (!(mr.memoryTypeBits >> i & 1)) continue;
-            VkMemoryPropertyFlags f = V.memp.memoryTypes[i].propertyFlags;
-            if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && mt_visible == UINT32_MAX) mt_visible = i;
-            if (mt_cached == UINT32_MAX &&
-                (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) ==
-                     (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) mt_cached = i;
-            if (mt == UINT32_MAX &&
-                (f & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                     (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) mt = i;
+        /* A shadow segment may also back a sparse virtual-pool window. Keep
+         * the exact guest memory type so sparse-buffer memoryTypeBits and the
+         * ordinary segment buffer use one compatible allocation type. Choosing
+         * an arbitrary HOST_VISIBLE type here can make later sparse binds invalid. */
+        uint32_t mt = V.guest_type;
+        if (mt == UINT32_MAX || mt >= V.memp.memoryTypeCount ||
+            !(mr.memoryTypeBits & (1u << mt)) ||
+            !(V.memp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+            VRED("pool memory %#lx+%#llx: Mali shadow buffer cannot use guest memory type %u (buffer types %#x); refusing an incompatible sparse backing allocation",
+                 (unsigned long)lo, (unsigned long long)n, mt, mr.memoryTypeBits);
+            vk.vkDestroyBuffer(V.dev, s.buf, NULL);
+            return 0;
         }
-        if ((want_cached || mt == UINT32_MAX) && mt_cached != UINT32_MAX) mt = mt_cached;
-        if (mt == UINT32_MAX) mt = mt_visible;
-        if (mt != UINT32_MAX) s.mali_cached = !(V.memp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-        if (mt == UINT32_MAX) { VRED("pool memory %#lx+%#llx: Mali shadow buffer has no compatible HOST_VISIBLE memory type", (unsigned long)lo, (unsigned long long)n); vk.vkDestroyBuffer(V.dev, s.buf, NULL); return 0; }
+        s.mali_cached = !(V.memp.memoryTypes[mt].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
         VkMemoryAllocateFlagsInfo af = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO, .flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT};
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .pNext = V.bda ? &af : NULL, .allocationSize = mr.size, .memoryTypeIndex = mt};
         if ((r = vk.vkAllocateMemory(V.dev, &ai, NULL, &s.mem))) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); VRED("Mali shadow vkAllocateMemory failed: %d", r); return 0; }
