@@ -9,6 +9,7 @@
 // tables and per-draw lookups); what they share: vka_tex_int.h
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
+#include "vka_capture.h"
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -1109,10 +1110,18 @@ static void bc_cancel_locked(vka_img *im) {   // caller holds g_tmu: the forced 
 }
 static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (!src || !dst || src == dst || !src->mem || src->mem != dst->mem) return 0;
-    if (compressed(&src->f) || !compressed(&dst->f) || src->f.bpb != dst->f.bpb) return 0;
+    int dst_decoded = bc_alias_decoded(dst);
+    if (dst_decoded && !mali_bc_alias_on()) return 0;
+    if (bc_alias_decoded(src) && mali_bc_alias_on()) return 0;
+    int bw = dst->f.bw, bh = dst->f.bh, bpb = dst->f.bpb;
+    if (dst_decoded) bpb = nvn_fmt_bpb(dst->d.format, &bw, &bh);
+    if (compressed(&src->f) || bw <= 1 && bh <= 1 || src->f.bpb != bpb) return 0;
+    if (dst_decoded && (src->depth > 1 || dst->depth > 1 || src->samples > 1 || dst->samples > 1 ||
+                        src->d.target == NVN_TEXTURE_TARGET_3D || dst->d.target == NVN_TEXTURE_TARGET_3D)) return 0;
     if (src->levels != dst->levels || src->layers != dst->layers) return 0;
-    uint32_t bw = (dst->w + dst->f.bw - 1) / dst->f.bw, bh = (dst->h + dst->f.bh - 1) / dst->f.bh;
-    return src->w == bw && src->h == bh;
+    uint32_t sw = (dst->w + (uint32_t)bw - 1) / (uint32_t)bw;
+    uint32_t sh = (dst->h + (uint32_t)bh - 1) / (uint32_t)bh;
+    return bw > 0 && bh > 0 && bpb > 0 && src->w == sw && src->h == sh;
 }
 // which queued BC alias writes a draw or dispatch reads (PR #824)
 static int bc_sync_src_matches_read_locked(vka_img *src, int id) {
@@ -1157,6 +1166,165 @@ static void bc_sync_queue_rect_locked(vka_img *src, const bc_rect *rc) {
     if (rc) { en->full = 0; en->nrect = 1; en->r[0] = *rc; }
     else { en->full = 1; en->nrect = 0; }
 }
+static int mali_bc_alias_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_BC_ALIAS", 0) != 0; }
+static int bc_alias_decoded(const vka_img *im) {
+    return im && vka_bc_is_bcn(im->d.format) && im->f.bw == 1 && im->f.bh == 1;
+}
+typedef struct {
+    uint32_t lv, ly;
+    bc_rect blk, px;
+    VkDeviceSize src_sz, dst_sz, cpu_off;
+    int wrote;
+} bc_alias_reg;
+static uint32_t bc_alias_mip_dim(uint32_t n, uint32_t lv) {
+    return lv < 32 && (n >> lv) ? (n >> lv) : 1;
+}
+static int bc_alias_clip(uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh,
+                         uint32_t bw, uint32_t bh, bc_rect *blk, bc_rect *px) {
+    if (!sw || !sh || !dw || !dh || !bw || !bh || !blk || !px ||
+        sw != (dw - 1) / bw + 1 || sh != (dh - 1) / bh + 1 ||
+        blk->x >= sw || blk->y >= sh || !blk->w || !blk->h) return 0;
+    if (blk->w > sw - blk->x) blk->w = sw - blk->x;
+    if (blk->h > sh - blk->y) blk->h = sh - blk->y;
+    px->x = blk->x * bw; px->y = blk->y * bh;
+    if (px->x >= dw || px->y >= dh) return 0;
+    uint32_t right = dw - px->x, bottom = dh - px->y;
+    uint64_t pw = (uint64_t)blk->w * bw, ph = (uint64_t)blk->h * bh;
+    px->w = pw > right ? right : (uint32_t)pw;
+    px->h = ph > bottom ? bottom : (uint32_t)ph;
+    px->lv = blk->lv; px->l0 = blk->l0; px->nl = blk->nl;
+    return px->w && px->h;
+}
+static int bc_alias_overlap(const bc_alias_reg *a, const bc_alias_reg *b) {
+    return a->lv == b->lv && a->ly == b->ly &&
+        a->px.x < b->px.x + b->px.w && b->px.x < a->px.x + a->px.w &&
+        a->px.y < b->px.y + b->px.h && b->px.y < a->px.y + a->px.h;
+}
+// CPU correctness path for a decoded BCn destination. The raw alias is read back in one
+// bounded batch, decoded, then uploaded into the RGBA image. The opt-in remains off by default.
+static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, vka_img *dst) {
+    vka_img *src = ent ? ent->im : NULL;
+    if (!cb || !src || !dst || !src->img || !dst->img ||
+        src->depth > 1 || dst->depth > 1 || src->samples > 1 || dst->samples > 1 ||
+        src->d.target == NVN_TEXTURE_TARGET_3D || dst->d.target == NVN_TEXTURE_TARGET_3D ||
+        compressed(&src->f) || src->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+        dst->aspect != VK_IMAGE_ASPECT_COLOR_BIT) return 0;
+
+    int bw = 4, bh = 4;
+    int bpb = nvn_fmt_bpb(dst->d.format, &bw, &bh);
+    int bpp = vka_bc_dst_bpp(dst->d.format);
+    if (bpb <= 0 || bpp <= 0 || bw <= 0 || bh <= 0 ||
+        src->f.bpb != bpb || (bpb != 8 && bpb != 16)) return 0;
+    if (dst->m.z && !img_own(dst, cb)) return 0;
+
+    uint64_t cap64 = ent->full || !ent->nrect ? (uint64_t)src->levels * src->layers : 0;
+    if (!ent->full && ent->nrect) {
+        for (uint8_t k = 0; k < ent->nrect; k++) cap64 += ent->r[k].nl;
+    }
+    if (!cap64 || cap64 > 65536 || cap64 > SIZE_MAX / sizeof(bc_alias_reg)) return 0;
+    bc_alias_reg *regs = calloc((size_t)cap64, sizeof(*regs));
+    if (!regs) return 0;
+    uint32_t nreg = 0;
+    if (!ent->full && ent->nrect) {
+        for (uint8_t k = 0; k < ent->nrect; k++) {
+            const bc_rect *rc = &ent->r[k];
+            if (rc->lv >= src->levels || rc->lv >= dst->levels || !rc->nl ||
+                rc->l0 >= src->layers || rc->l0 + rc->nl > src->layers ||
+                rc->l0 + rc->nl > dst->layers) continue;
+            uint32_t sw = bc_alias_mip_dim(src->w, rc->lv), sh = bc_alias_mip_dim(src->h, rc->lv);
+            uint32_t dw = bc_alias_mip_dim(dst->w, rc->lv), dh = bc_alias_mip_dim(dst->h, rc->lv);
+            if (sw != (dw + (uint32_t)bw - 1) / (uint32_t)bw ||
+                sh != (dh + (uint32_t)bh - 1) / (uint32_t)bh) continue;
+            bc_rect blk = *rc, px = {0};
+            if (!bc_alias_clip(sw, sh, dw, dh, (uint32_t)bw, (uint32_t)bh, &blk, &px)) continue;
+            for (uint32_t ly = rc->l0; ly < rc->l0 + rc->nl; ly++) {
+                bc_alias_reg *r = &regs[nreg++];
+                r->lv = rc->lv; r->ly = ly; r->blk = blk; r->px = px;
+                r->src_sz = (VkDeviceSize)blk.w * blk.h * (VkDeviceSize)bpb;
+                r->dst_sz = (VkDeviceSize)px.w * px.h * (VkDeviceSize)bpp;
+            }
+        }
+    } else {
+        for (uint32_t lv = 0; lv < src->levels && lv < dst->levels; lv++) {
+            uint32_t sw = bc_alias_mip_dim(src->w, lv), sh = bc_alias_mip_dim(src->h, lv);
+            uint32_t dw = bc_alias_mip_dim(dst->w, lv), dh = bc_alias_mip_dim(dst->h, lv);
+            if (sw != (dw + (uint32_t)bw - 1) / (uint32_t)bw ||
+                sh != (dh + (uint32_t)bh - 1) / (uint32_t)bh) break;
+            for (uint32_t ly = 0; ly < src->layers && ly < dst->layers; ly++) {
+                bc_alias_reg *r = &regs[nreg++];
+                r->lv = lv; r->ly = ly;
+                r->blk = (bc_rect){lv, ly, 1, 0, 0, sw, sh};
+                r->px = (bc_rect){lv, ly, 1, 0, 0, dw, dh};
+                r->src_sz = (VkDeviceSize)sw * sh * (VkDeviceSize)bpb;
+                r->dst_sz = (VkDeviceSize)dw * dh * (VkDeviceSize)bpp;
+            }
+        }
+    }
+    if (!nreg) { free(regs); return !ent->full; }
+
+    VkDeviceSize total = 0;
+    for (uint32_t i = 0; i < nreg; i++) {
+        total = (total + 15u) & ~(VkDeviceSize)15u;
+        regs[i].cpu_off = total;
+        if (regs[i].src_sz > UINT64_MAX - total) { free(regs); return 0; }
+        total += regs[i].src_sz;
+    }
+    vcap_hbuf hb = {0};
+    if (!vcap_hbuf_make(&hb, total)) { free(regs); return 0; }
+    VkBufferImageCopy *copies = calloc(nreg, sizeof(*copies));
+    if (!copies) { vcap_hbuf_free(&hb); free(regs); return 0; }
+    for (uint32_t i = 0; i < nreg; i++) {
+        const bc_alias_reg *r = &regs[i];
+        copies[i] = (VkBufferImageCopy){
+            r->cpu_off, 0, 0, {src->aspect, r->lv, r->ly, 1},
+            {(int32_t)r->blk.x, (int32_t)r->blk.y, 0},
+            {r->blk.w, r->blk.h, 1}
+        };
+    }
+    vk.vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_GENERAL, hb.b, nreg, copies);
+    free(copies);
+    VkResult rb = vka_rp_bc_alias_readback(cb);
+    if (rb != VK_SUCCESS) {
+        VRED_ONCE("Mali BC alias readback failed (%d), keeping alias dirty for retry", rb);
+        vcap_hbuf_free(&hb); free(regs); return 0;
+    }
+
+    int all_ok = 1, wrote = 0;
+    int dst_snorm = dst->f.vk == VK_FORMAT_R8G8B8A8_SNORM;
+    for (uint32_t i = 0; i < nreg; i++) {
+        bc_alias_reg *r = &regs[i];
+        vka_span out;
+        if (!vka_scratch((size_t)r->dst_sz, 16, &out) ||
+            vka_bc_decode_alias(dst->d.format, hb.p + r->cpu_off, out.ptr,
+                                r->px.w, r->px.h, dst_snorm)) {
+            all_ok = 0; continue;
+        }
+        for (uint32_t j = 0; j < i; j++) if (regs[j].wrote && bc_alias_overlap(&regs[j], r)) {
+            VkMemoryBarrier wmb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                   .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &wmb, 0, NULL, 0, NULL);
+            break;
+        }
+        VkBufferImageCopy to = {
+            out.off, 0, 0, {dst->aspect, r->lv, r->ly, 1},
+            {(int32_t)r->px.x, (int32_t)r->px.y, 0},
+            {r->px.w, r->px.h, 1}
+        };
+        vk.vkCmdCopyBufferToImage(cb, out.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &to);
+        r->wrote = 1; wrote = 1;
+    }
+    vcap_hbuf_free(&hb);
+    free(regs);
+    if (!all_ok) return 0;
+    if (wrote) {
+        dst->gpu_owned = 1;
+        vktl_gpu_wrote(&dst->wr_last, &dst->wr_run, vka_frame());
+        tf_gpu_wrote_locked(dst);
+    }
+    return 1;
+}
 static void bc_sync_queue_locked(vka_img *src) { bc_sync_queue_rect_locked(src, NULL); }
 // the queued BC alias writes copied, all at submission start or those a read needs (PR #824)
 void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where) {
@@ -1171,6 +1339,13 @@ void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img 
             int lk_bc; for (vka_img *dst = live_first(src->mem, &lk_bc); dst; dst = live_next(dst, src->mem, &lk_bc)) {
                 if (!dst->inited || img_pool_dead(dst) || !bc_alias_match(src, dst)) continue;
                 if (!any_bc) { vka_barrier(cb); any_bc = 1; }
+                if (bc_alias_decoded(dst)) {
+                    if (!mali_bc_alias_ordered_locked(cb, &ent, dst)) {
+                        g_bc_sync[nk++] = ent;
+                        goto bc_sync_next_entry;
+                    }
+                    continue;
+                }
                 VkImageCopy reg[16]; uint32_t nreg = 0;
                 if (!ent.full && ent.nrect) {   // copy only the updated subrects (e.g. RVT page tiles)
                     for (uint8_t k = 0; k < ent.nrect && nreg < 16; k++) {
@@ -1207,6 +1382,9 @@ void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img 
             }
         }
         unref_locked(src);   // copied, or its alias is gone
+        continue;
+bc_sync_next_entry:
+        continue;
     }
     if (any_bc) vka_barrier(cb);
     g_nbc_sync = nk;
