@@ -667,6 +667,43 @@ typedef struct { VkCommandBuffer cb; uint32_t q; uint64_t gate; } part_arg;   //
 // A gate (vka_qsched.h "Waits for the CPU", vka_dev.c "Gates"): the replay's next submission to the queue waits for this value of the gate semaphore (0: none)
 static uint64_t g_gate_next;
 static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; return g; }
+// Ordered readback for decoded BC aliases: finish the current replay part, wait for its
+// transfer-to-host writes, then resume recording in the same command buffer. A normal
+// chunk() submits asynchronously and cannot make host-visible readback data available.
+VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
+    static VkFence alias_fence;
+    if (!cb || cb != g_cb || vka_rp_is_open() || vka_hung()) return VK_ERROR_INITIALIZATION_FAILED;
+    VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VkResult r = alias_fence ? vk.vkResetFences(V.dev, 1, &alias_fence)
+                             : vk.vkCreateFence(V.dev, &fi, NULL, &alias_fence);
+    if (r) return r;
+
+    vka_gbar_settle(cb);
+    VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                          .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                          .dstAccessMask = VK_ACCESS_HOST_READ_BIT};
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                            0, 1, &mb, 0, NULL, 0, NULL);
+    vka_up_flush();
+    vka_enc_sync();
+
+    r = vk.vkEndCommandBuffer(cb);
+    if (!r) r = vka_submit_fence(cb, 0, alias_fence, gate_take());
+    if (!r) r = vk.vkWaitForFences(V.dev, 1, &alias_fence, VK_TRUE, vka_hang_ns());
+    if (r) return r; // never resume a command buffer whose submission state is uncertain
+
+    r = vk.vkResetCommandBuffer(cb, 0);
+    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+                                   .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
+    if (!r) r = vk.vkBeginCommandBuffer(cb, &bi);
+    if (r) return r;
+
+    // Continue this submission in the same CB with fresh cached state.
+    vka_draw_cb_switch(cb);
+    vka_gbar_cb(cb);
+    return VK_SUCCESS;
+}
+
 static void part_submit(const void *a) {   // the part ends and goes to the queue (on the encoder thread when it is on)
     part_arg pa; memcpy(&pa, a, sizeof pa); VkCommandBuffer cb = pa.cb;
     if (pa.q != UINT32_MAX) qf.write(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_qp, pa.q);
