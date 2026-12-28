@@ -1353,7 +1353,13 @@ static uint64_t mali_sync_phys(uint64_t addr, uint64_t size, int to_gpu) {
         uint8_t *shadow = (uint8_t *)g_sg[i].mali_mapped + off;
         if (to_gpu) {
             if (g_sg[i].mali_cached) mali_inval_boundary_atoms(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
+            // Keep guest pages stable while taking the CPU snapshot. The readback
+            // path already holds dirty tracking across its write into guest RAM;
+            // uploads need the same protection or a concurrent guest write can
+            // leave the shadow buffer with a torn mixture of old and new bytes.
+            nvn_dirty_hold((const void *)(uintptr_t)cur, (size_t)chunk);
             memcpy(shadow, (const void *)(uintptr_t)cur, (size_t)chunk);
+            nvn_dirty_unhold();
             if (g_sg[i].mali_cached) mali_flush_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
         } else {
             if (g_sg[i].mali_cached) mali_inval_range(g_sg[i].mem, off, chunk, g_sg[i].mem_size);
