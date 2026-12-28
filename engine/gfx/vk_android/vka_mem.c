@@ -1736,7 +1736,7 @@ void vka_mali_auth_reconcile(uint64_t addr, uint64_t size) {
     if (resolved <= 0) { free(spans); return; }
     for (size_t si = 0; si < ns; si++) {
         uint64_t cur = spans[si].lo, end = spans[si].hi;
-        if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return;
+        if (atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) { free(spans); return; }
         while (cur < end) {
             mali_auth_range todo[64]; size_t n = 0;
             pthread_mutex_lock(&g_mali_auth_mu);
