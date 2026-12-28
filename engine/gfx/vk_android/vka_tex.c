@@ -1468,7 +1468,15 @@ static int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vk
                          where ? where : "ordered", !ent.full && ent.nrect ? "rect " : "full ", nreg, (unsigned long long)src->serial, src->w, src->h, src->f.vk,
                          (unsigned long long)dst->serial, dst->w, dst->h, dst->f.vk, (const void *)src->mem);
             }
-            if (alias_failed) { all_ok = 0; g_bc_sync[nk++] = ent; continue; }
+            if (alias_failed) {
+                all_ok = 0;
+                g_bc_sync[nk++] = ent;
+                if (vka_rp_cb() != cb) {   // readback aborted the command buffer: preserve the rest without recording into it
+                    for (int j = i + 1; j < g_nbc_sync; j++) g_bc_sync[nk++] = g_bc_sync[j];
+                    break;
+                }
+                continue;
+            }
         }
         unref_locked(src);   // copied, or its alias is gone
     }
