@@ -1459,6 +1459,7 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size) {
             for (unsigned i = 0; i < MALI_VP_RO_CACHE_SIZE; i++) {
                 mali_vp_ro_cache_ent *e = &g_mali_vp_ro_cache[i];
                 if (e->valid && e->addr == addr && e->size == size &&
+                    e->vgen == nvn_sparse_gen() &&
                     !nvn_sparse_since(NULL, addr, size, e->vgen, e->stamp)) {
                     hit = 1;
                     break;
