@@ -1401,9 +1401,9 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
 }
 static void bc_sync_queue_locked(vka_img *src) { bc_sync_queue_rect_locked(src, NULL); }
 // the queued BC alias writes copied, all at submission start or those a read needs (PR #824)
-void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where) {
-    if (!g_nbc_sync || !cb) return;
-    int any_bc = 0, nk = 0;
+static int bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img *const *keep, int nkeep, const char *where) {
+    if (!g_nbc_sync || !cb) return 1;
+    int any_bc = 0, nk = 0, all_ok = 1;
     for (int i = 0; i < g_nbc_sync; i++) {
         bc_ent ent = g_bc_sync[i];   // dirty-rect BC alias sync entry
         vka_img *src = ent.im;
@@ -1452,12 +1452,13 @@ void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img 
                          where ? where : "ordered", !ent.full && ent.nrect ? "rect " : "full ", nreg, (unsigned long long)src->serial, src->w, src->h, src->f.vk,
                          (unsigned long long)dst->serial, dst->w, dst->h, dst->f.vk, (const void *)src->mem);
             }
-            if (alias_failed) { g_bc_sync[nk++] = ent; continue; }
+            if (alias_failed) { all_ok = 0; g_bc_sync[nk++] = ent; continue; }
         }
         unref_locked(src);   // copied, or its alias is gone
     }
     if (any_bc && vka_rp_cb() == cb) vka_barrier(cb);
     g_nbc_sync = nk;
+    return all_ok;
 }
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep) {
     if (!vka_tex_bc_sync_any_pending() || !ids || n <= 0) return 0;
@@ -1470,13 +1471,14 @@ int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, i
     nvn_pool_use(0);
     return pending;
 }
-void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where) {
-    if (!cb || !ids || n <= 0 || !vka_tex_bc_sync_any_pending()) return;
+int vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where) {
+    if (!cb || !ids || n <= 0 || !vka_tex_bc_sync_any_pending()) return 1;
     nvn_pool_use(1);
     pthread_mutex_lock(&g_tmu);
-    bc_sync_flush_locked(cb, ids, n, keep, nkeep, where);
+    int ok = bc_sync_flush_locked(cb, ids, n, keep, nkeep, where);
     pthread_mutex_unlock(&g_tmu);
     nvn_pool_use(0);
+    return ok;
 }
 void vka_tex_bc_sync_queue_rect(vka_img *im, uint32_t lv, uint32_t l0, uint32_t nl, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     if (!im || !w || !h || !nl) return;
