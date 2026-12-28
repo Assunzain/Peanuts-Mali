@@ -671,12 +671,12 @@ static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; ret
 // transfer-to-host writes, then resume recording in the same command buffer. A normal
 // chunk() submits asynchronously and cannot make host-visible readback data available.
 VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
-    static VkFence alias_fence;
-    if (!cb || cb != g_cb || vka_rp_is_open() || vka_hung()) return VK_ERROR_INITIALIZATION_FAILED;
+    if (!cb || cb != g_cb || !g_slot_i || vka_rp_is_open() || vka_hung()) return VK_ERROR_INITIALIZATION_FAILED;
+    unsigned k = (g_slot_i - 1) % NSLOT;
+    if (g_slot[k].vf_on) return VK_NOT_READY;
     VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    VkResult r = alias_fence ? vk.vkResetFences(V.dev, 1, &alias_fence)
-                             : vk.vkCreateFence(V.dev, &fi, NULL, &alias_fence);
-    if (r) return r;
+    VkResult r = g_slot[k].vf ? VK_SUCCESS : vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[k].vf);
+    if (r) { g_cb = VK_NULL_HANDLE; return r; }
 
     // Match the replay submission boundary: deferred UBO/dispatch work and upload batches
     // must be recorded/queued before the transfer-to-host barrier, never after it.
@@ -693,15 +693,27 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
     vka_enc_sync();
 
     r = vk.vkEndCommandBuffer(cb);
-    if (!r) r = vka_submit_fence(cb, 0, alias_fence, gate_take());
-    if (!r) r = vk.vkWaitForFences(V.dev, 1, &alias_fence, VK_TRUE, vka_hang_ns());
-    if (r) return r; // never resume a command buffer whose submission state is uncertain
+    if (!r) r = vka_submit_fence(cb, 0, g_slot[k].vf, gate_take());
+    if (!r) {
+        g_slot[k].vf_on = 1;
+        r = vk.vkWaitForFences(V.dev, 1, &g_slot[k].vf, VK_TRUE, vka_hang_ns());
+        if (!r) {
+            r = vk.vkResetFences(V.dev, 1, &g_slot[k].vf);
+            if (!r) g_slot[k].vf_on = 0;
+        }
+    }
+    if (r) {
+        // Do not let replay record into an ended or still-pending command buffer. The slot
+        // retains vf_on when submission happened, so its normal reuse path waits before reset.
+        g_cb = VK_NULL_HANDLE;
+        return r;
+    }
 
     r = vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     if (!r) r = vk.vkBeginCommandBuffer(cb, &bi);
-    if (r) return r;
+    if (r) { g_cb = VK_NULL_HANDLE; return r; }
 
     // Continue this submission in the same CB with fresh cached state.
     vka_gbar_cb(cb);
