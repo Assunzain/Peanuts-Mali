@@ -1349,7 +1349,11 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     int direct = vka_gpu_addr(c->src, span, &b, &o);
     // Mali shadow pools are split into independent VkBuffers. Gather a multi-segment
     // buffer-to-texture source into one scratch buffer instead of rejecting the whole copy.
-    if (to_tex && V.mali_staging) vka_mali_sync_ro(c->src, span);
+    if (to_tex && V.mali_staging && !vka_mali_sync_ro(c->src, span)) {
+        VRED("Mali texture upload %#llx+%llu skipped: guest-to-shadow synchronization incomplete",
+             (unsigned long long)c->src, (unsigned long long)span);
+        return;
+    }
     // The system Mali driver on this device has no sparse buffer binding. Never
     // construct a virtual-window VkBuffer here: gather each mapped physical run into
     // ordinary scratch memory in virtual-address order. Unmapped virtual-pool pages
