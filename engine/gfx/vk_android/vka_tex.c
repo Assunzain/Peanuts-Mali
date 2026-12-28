@@ -1376,7 +1376,7 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
     }
 
     int all_ok = 1, wrote = 0;
-    int dst_snorm = dst->f.vk == VK_FORMAT_R8G8B8A8_SNORM;
+    int dst_snorm = dst->d.format == 0x4A || dst->d.format == 0x4C;   // BC4/BC5 SNORM, matching the normal BC fallback upload
     for (uint32_t i = 0; i < nreg; i++) {
         bc_alias_reg *r = &regs[i];
         vka_span out;
