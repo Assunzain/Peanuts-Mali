@@ -1456,7 +1456,7 @@ void bc_sync_flush_locked(VkCommandBuffer cb, const int *ids, int nids, vka_img 
         }
         unref_locked(src);   // copied, or its alias is gone
     }
-    if (any_bc) vka_barrier(cb);
+    if (any_bc && vka_rp_cb() == cb) vka_barrier(cb);
     g_nbc_sync = nk;
 }
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep) {
