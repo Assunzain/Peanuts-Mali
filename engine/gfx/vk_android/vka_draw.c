@@ -2225,8 +2225,8 @@ static int bc_sync_reads(vka_shader *const sh[VKA_NSTAGE], int keep_pass, const 
     if (R.on) vka_rp_end();   // finish writes to an alias before copying it for this compressed read
     VkCommandBuffer cb = vka_rp_cb();
     if (!cb) return 0;
-    vka_tex_bc_sync_flush_reads(cb, g_bc_sampled_ids, n, NULL, 0, where);
-    return vka_rp_cb() != VK_NULL_HANDLE;
+    int ok = vka_tex_bc_sync_flush_reads(cb, g_bc_sampled_ids, n, NULL, 0, where);
+    return ok && vka_rp_cb() != VK_NULL_HANDLE;
 }
 
 
