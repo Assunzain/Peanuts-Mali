@@ -1108,6 +1108,8 @@ static _Atomic int g_nbc_sync;   // atomic: draws test it without g_tmu (vka_tex
 static void bc_cancel_locked(vka_img *im) {   // caller holds g_tmu: the forced free in vka_tex_drop_pool drops the queue's reference
     for (int i = 0; i < g_nbc_sync; i++) if (g_bc_sync[i].im == im) g_bc_sync[i].im = NULL;
 }
+static int mali_bc_alias_on(void);
+static int bc_alias_decoded(const vka_img *im);
 static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (!src || !dst || src == dst || !src->mem || src->mem != dst->mem) return 0;
     int dst_decoded = bc_alias_decoded(dst);
@@ -1115,13 +1117,13 @@ static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (bc_alias_decoded(src) && mali_bc_alias_on()) return 0;
     int bw = dst->f.bw, bh = dst->f.bh, bpb = dst->f.bpb;
     if (dst_decoded) bpb = nvn_fmt_bpb(dst->d.format, &bw, &bh);
-    if (compressed(&src->f) || bw <= 1 && bh <= 1 || src->f.bpb != bpb) return 0;
+    if (compressed(&src->f) || (bw <= 1 && bh <= 1) || bw <= 0 || bh <= 0 || bpb <= 0 || src->f.bpb != bpb) return 0;
     if (dst_decoded && (src->depth > 1 || dst->depth > 1 || src->samples > 1 || dst->samples > 1 ||
                         src->d.target == NVN_TEXTURE_TARGET_3D || dst->d.target == NVN_TEXTURE_TARGET_3D)) return 0;
     if (src->levels != dst->levels || src->layers != dst->layers) return 0;
     uint32_t sw = (dst->w + (uint32_t)bw - 1) / (uint32_t)bw;
     uint32_t sh = (dst->h + (uint32_t)bh - 1) / (uint32_t)bh;
-    return bw > 0 && bh > 0 && bpb > 0 && src->w == sw && src->h == sh;
+    return src->w == sw && src->h == sh;
 }
 // which queued BC alias writes a draw or dispatch reads (PR #824)
 static int bc_sync_src_matches_read_locked(vka_img *src, int id) {
@@ -1264,10 +1266,12 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
 
     VkDeviceSize total = 0;
     for (uint32_t i = 0; i < nreg; i++) {
+        if (total > UINT64_MAX - 15u) { free(regs); return 0; }
         total = (total + 15u) & ~(VkDeviceSize)15u;
         regs[i].cpu_off = total;
         if (regs[i].src_sz > UINT64_MAX - total) { free(regs); return 0; }
         total += regs[i].src_sz;
+        if (total > (128ull << 20)) { free(regs); return 0; }   // bound host staging on low-memory Android devices
     }
     vcap_hbuf hb = {0};
     if (!vcap_hbuf_make(&hb, total)) { free(regs); return 0; }
