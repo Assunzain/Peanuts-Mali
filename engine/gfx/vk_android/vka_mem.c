@@ -1392,12 +1392,15 @@ static int mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
             done = mali_sync_phys(cur, rem, to_gpu);
             if (done) { cur += done; rem -= done; continue; }
             static _Atomic unsigned direct_fail_logs;
-            if (atomic_fetch_add_explicit(&direct_fail_logs, 1, memory_order_relaxed) < 32)
+            if (atomic_fetch_add_explicit(&direct_fail_logs, 1, memory_order_relaxed) < 32) {
+                VkBuffer dbg_buf = VK_NULL_HANDLE; VkDeviceSize dbg_off = 0;
+                uint64_t dbg_run = vka_addr_run(cur, rem, &dbg_buf, &dbg_off);
                 VRED("Mali shadow sync failed: no direct segment after lazy placement at %#llx+%llu (to_gpu=%d, sparse_mapped=%llu, sparse_hole=%llu, addr_run=%llu)",
                      (unsigned long long)cur, (unsigned long long)rem, to_gpu,
                      (unsigned long long)mapped,
                      (unsigned long long)nvn_sparse_hole_run(cur, rem),
-                     (unsigned long long)vka_addr_run(cur, rem, NULL, NULL));
+                     (unsigned long long)dbg_run);
+            }
             return 0;
         }
         if (mapped > rem) mapped = rem;
@@ -1405,11 +1408,14 @@ static int mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
         done = mali_sync_phys(physical, mapped, to_gpu);
         if (!done) {
             static _Atomic unsigned sparse_fail_logs;
-            if (atomic_fetch_add_explicit(&sparse_fail_logs, 1, memory_order_relaxed) < 32)
+            if (atomic_fetch_add_explicit(&sparse_fail_logs, 1, memory_order_relaxed) < 32) {
+                VkBuffer dbg_buf = VK_NULL_HANDLE; VkDeviceSize dbg_off = 0;
+                uint64_t dbg_run = vka_addr_run(physical, mapped, &dbg_buf, &dbg_off);
                 VRED("Mali shadow sync failed: sparse page has no shadow segment at virtual %#llx -> physical %#llx+%llu (to_gpu=%d, addr_run=%llu)",
                      (unsigned long long)cur, (unsigned long long)physical,
                      (unsigned long long)mapped, to_gpu,
-                     (unsigned long long)vka_addr_run(physical, mapped, NULL, NULL));
+                     (unsigned long long)dbg_run);
+            }
             return 0;
         }
         cur += done; rem -= done;
