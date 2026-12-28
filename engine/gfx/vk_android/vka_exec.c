@@ -715,15 +715,17 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
     if (!r) r = vka_submit_fence(cb, 0, g_slot[k].vf, gate_take());
     if (!r) {
         g_slot[k].vf_on = 1;
-        r = vk.vkWaitForFences(V.dev, 1, &g_slot[k].vf, VK_TRUE, vka_hang_ns());
-        if (!r) {
+        VkResult wr = vk.vkWaitForFences(V.dev, 1, &g_slot[k].vf, VK_TRUE, vka_hang_ns());
+        if (wr) {
+            if (wr == VK_ERROR_DEVICE_LOST) vka_device_lost("BC alias readback fence wait");
+            else vka_device_hung(wr == VK_TIMEOUT ? "BC alias readback fence timed out" : "BC alias readback fence wait failed");
+            r = wr;
+        } else {
             r = vk.vkResetFences(V.dev, 1, &g_slot[k].vf);
             if (!r) g_slot[k].vf_on = 0;
         }
     }
     if (r) {
-        if (r == VK_TIMEOUT) vka_device_hung("BC alias readback fence timed out");
-        else if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("BC alias readback fence wait");
         // Do not let replay record into an ended or still-pending command buffer. The slot
         // retains vf_on when submission happened, so its normal reuse path waits before reset.
         vka_rp_abort(cb);
