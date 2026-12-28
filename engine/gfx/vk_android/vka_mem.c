@@ -596,7 +596,15 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         if ((r = vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0))) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); VRED("Mali shadow vkBindBufferMemory failed: %d", r); return 0; }
         void *mapped = NULL;
         if ((r = vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &mapped)) || !mapped) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); VRED("Mali shadow vkMapMemory failed: %d", r); return 0; }
-        memcpy(mapped, (const void *)lo, n);
+        /* Guest pools can contain inaccessible pages (for example released
+         * holes). Match the native placement copy semantics: copy readable
+         * runs and zero the rest instead of blindly faulting on the whole span. */
+        nvn_dirty_hold((const void *)lo, n);
+        prun initial_pr[MAXRUN];
+        int initial_n = prot_runs(lo, lo + n, initial_pr, MAXRUN);
+        (void)prot_known(initial_pr, &initial_n, lo, lo + n);
+        copy_readable((uint8_t *)mapped, lo, initial_pr, initial_n);
+        nvn_dirty_unhold();
         s.mem_size = mr.size; s.mali_mapped = mapped;
         if (s.mali_cached) mali_flush_range(s.mem, 0, n, s.mem_size);
         if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
