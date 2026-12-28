@@ -1412,26 +1412,38 @@ void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     vka_mali_sync_invalidate_range(addr, size);
     mali_sync_dir(addr, size, 1);
 }
-static int mali_auth_direct_spans(uint64_t addr, uint64_t size, mali_auth_range out[16]) {
+static int mali_auth_span_push(mali_auth_range **out, size_t *n, size_t *cap, uint64_t lo, uint64_t hi) {
+    if (hi <= lo) return 0;
+    if (*n == *cap) {
+        size_t next = *cap ? *cap * 2 : 16;
+        if (next < *cap || next > SIZE_MAX / sizeof **out) return 0;
+        mali_auth_range *p = realloc(*out, next * sizeof **out);
+        if (!p) return 0;
+        *out = p; *cap = next;
+    }
+    (*out)[(*n)++] = (mali_auth_range){lo, hi, 0};
+    return 1;
+}
+static int mali_auth_direct_spans(uint64_t addr, uint64_t size, mali_auth_range **out, size_t *n, size_t *cap) {
     uint64_t cur = addr, rem = size;
-    int n = 0;
     while (rem) {
         VkBuffer buf;
         VkDeviceSize off;
         uint64_t run = vka_addr_run(cur, rem, &buf, &off);
         if (!run) return 0;
         if (run > rem) run = rem;
-        if (n == 16) return 0;
-        out[n++] = (mali_auth_range){cur, cur + run, 0};
+        if (!mali_auth_span_push(out, n, cap, cur, cur + run)) return 0;
         cur += run;
         rem -= run;
     }
-    return n;
+    return 1;
 }
-static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range out[16]) {
+static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range **out, size_t *n) {
+    *out = NULL; *n = 0;
     if (!size || size > UINT64_MAX - addr) return 0;
-    int direct = mali_auth_direct_spans(addr, size, out);
-    if (direct) return direct;
+    size_t cap = 0;
+    if (mali_auth_direct_spans(addr, size, out, n, &cap)) return 1;
+    free(*out); *out = NULL; *n = 0; cap = 0;
     // Ordinary guest pools can be lazy-placed on first GPU use. The sparse
     // virtual-pool path below resolves virtual pages separately and must not
     // attempt to place the inaccessible reservation itself.
@@ -1439,27 +1451,29 @@ static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range
     if (!nvn_sparse_run(addr, size, &first_phys) &&
         !nvn_sparse_hole_run(addr, size)) {
         gpb_pool_place((const void *)(uintptr_t)addr, size, "Mali texture upload source");
-        direct = mali_auth_direct_spans(addr, size, out);
-        if (direct) return direct;
+        if (mali_auth_direct_spans(addr, size, out, n, &cap)) return 1;
+        free(*out); *out = NULL; *n = 0; cap = 0;
     }
-    int n = 0; uint64_t cur = addr, rem = size;
+    int saw_mapped = 0;
+    uint64_t cur = addr, rem = size;
     while (rem) {
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
         if (mapped) {
             if (mapped > rem) mapped = rem;
-            if (n == 16) {
-                atomic_store_explicit(&g_mali_auth_oom, 1, memory_order_release);
-                return 0;
-            }
-            out[n++] = (mali_auth_range){physical, physical + mapped, 0};
+            if (!mali_auth_span_push(out, n, &cap, physical, physical + mapped)) goto fail;
+            saw_mapped = 1;
             cur += mapped; rem -= mapped;
             continue;
         }
         uint64_t hole = nvn_sparse_hole_run(cur, rem);
-        if (!hole) return 0;
+        if (!hole) goto fail;
         cur += hole; rem -= hole;
     }
-    return n ? n : -1;   // a fully unmapped sparse range is valid zero-filled data
+    if (!saw_mapped) { free(*out); *out = NULL; *n = 0; return -1; }
+    return 1;
+fail:
+    free(*out); *out = NULL; *n = 0;
+    return 0;
 }
 static int mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
     uint64_t cur = lo;
@@ -1480,11 +1494,16 @@ static int mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
 }
 int vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr || atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 0;
-    mali_auth_range spans[16]; int n = mali_auth_resolve_spans(addr, size, spans);
-    if (n == -1) return 1;   // every byte is a valid sparse-pool hole and therefore reads as zero
-    if (!n) return 0;
-    for (int i = 0; i < n; i++) if (!mali_sync_preserve_auth_one(spans[i].lo, spans[i].hi)) return 0;
-    return 1;
+    mali_auth_range *spans = NULL; size_t n = 0;
+    int resolved = mali_auth_resolve_spans(addr, size, &spans, &n);
+    if (resolved == -1) return 1;   // every byte is a valid sparse-pool hole and therefore reads as zero
+    if (!resolved) return 0;
+    int ok = 1;
+    for (size_t i = 0; i < n; i++) {
+        if (!mali_sync_preserve_auth_one(spans[i].lo, spans[i].hi)) { ok = 0; break; }
+    }
+    free(spans);
+    return ok;
 }
 typedef struct { uint64_t addr, size, stamp; const void *span; } mali_ro_cache_ent;
 typedef struct { uint64_t addr, size, stamp, vgen; uint8_t valid; } mali_vp_ro_cache_ent;
