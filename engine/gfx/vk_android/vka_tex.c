@@ -10,6 +10,7 @@
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
 #include "vka_capture.h"
+#include "vka_bc_gpu.h"
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -1176,6 +1177,7 @@ typedef struct {
     uint32_t lv, ly;
     bc_rect blk, px;
     VkDeviceSize src_sz, dst_sz, cpu_off;
+    vka_span s_in, s_out;
     int wrote;
 } bc_alias_reg;
 static uint32_t bc_alias_mip_dim(uint32_t n, uint32_t lv) {
@@ -1201,6 +1203,63 @@ static int bc_alias_overlap(const bc_alias_reg *a, const bc_alias_reg *b) {
     return a->lv == b->lv && a->ly == b->ly &&
         a->px.x < b->px.x + b->px.w && b->px.x < a->px.x + a->px.w &&
         a->px.y < b->px.y + b->px.h && b->px.y < a->px.y + a->px.h;
+}
+// Fast path: keep the compressed blocks in device-local scratch and decode them with the
+// existing Mali compute decoder. A failed preflight/dispatch falls through to CPU readback.
+static int mali_bc_alias_gpu_locked(VkCommandBuffer cb, vka_img *src, vka_img *dst,
+                                    bc_alias_reg *regs, uint32_t nreg) {
+    if (!VKA_ENV("DM_VK_BC_GPU", 1) || !vka_bc_gpu_supported(dst->d.format)) return 0;
+    VkDeviceSize align = V.sb_align ? V.sb_align : 16;
+    for (uint32_t i = 0; i < nreg; i++) {
+        bc_alias_reg *r = &regs[i];
+        if (r->src_sz > V.props.limits.maxStorageBufferRange ||
+            r->dst_sz > V.props.limits.maxStorageBufferRange ||
+            !vka_scratch((size_t)r->src_sz, align, &r->s_in) ||
+            !vka_scratch((size_t)r->dst_sz, align, &r->s_out)) return 0;
+    }
+    for (uint32_t i = 0; i < nreg; i++) {
+        const bc_alias_reg *r = &regs[i];
+        VkBufferImageCopy from = {
+            r->s_in.off, 0, 0, {src->aspect, r->lv, r->ly, 1},
+            {(int32_t)r->blk.x, (int32_t)r->blk.y, 0},
+            {r->blk.w, r->blk.h, 1}
+        };
+        vk.vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_GENERAL, r->s_in.buf, 1, &from);
+    }
+    VkMemoryBarrier t2c = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                           .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                           .dstAccessMask = VK_ACCESS_SHADER_READ_BIT};
+    vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &t2c, 0, NULL, 0, NULL);
+    for (uint32_t i = 0; i < nreg; i++) {
+        const bc_alias_reg *r = &regs[i];
+        if (!vka_bc_gpu_dispatch(cb, dst->d.format,
+                                 r->s_in.buf, r->s_in.off, r->src_sz,
+                                 r->s_out.buf, r->s_out.off, r->dst_sz,
+                                 r->px.w, r->px.h, 1, r->blk.w, r->blk.h)) return 0;
+    }
+    for (uint32_t i = 0; i < nreg; i++) {
+        bc_alias_reg *r = &regs[i];
+        for (uint32_t j = 0; j < i; j++) if (regs[j].wrote && bc_alias_overlap(&regs[j], r)) {
+            VkMemoryBarrier wmb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER,
+                                   .srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
+                                   .dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT};
+            vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                    VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &wmb, 0, NULL, 0, NULL);
+            break;
+        }
+        VkBufferImageCopy to = {
+            r->s_out.off, 0, 0, {dst->aspect, r->lv, r->ly, 1},
+            {(int32_t)r->px.x, (int32_t)r->px.y, 0},
+            {r->px.w, r->px.h, 1}
+        };
+        vk.vkCmdCopyBufferToImage(cb, r->s_out.buf, dst->img, VK_IMAGE_LAYOUT_GENERAL, 1, &to);
+        r->wrote = 1;
+    }
+    dst->gpu_owned = 1;
+    vktl_gpu_wrote(&dst->wr_last, &dst->wr_run, vka_frame());
+    tf_gpu_wrote_locked(dst);
+    return 1;
 }
 // CPU correctness path for a decoded BCn destination. The raw alias is read back in one
 // bounded batch, decoded, then uploaded into the RGBA image. The opt-in remains off by default.
@@ -1263,6 +1322,7 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
         }
     }
     if (!nreg) { free(regs); return !ent->full; }
+    if (mali_bc_alias_gpu_locked(cb, src, dst, regs, nreg)) { free(regs); return 1; }
 
     VkDeviceSize total = 0;
     for (uint32_t i = 0; i < nreg; i++) {
