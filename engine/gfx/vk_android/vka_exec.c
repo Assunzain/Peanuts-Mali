@@ -37,7 +37,12 @@ static int g_chunk_draws = -1, g_nx; static uint64_t g_chunk_d0;   // chunk(): d
 static VkCommandPool g_pool;
 static VkCommandBuffer g_cb;   // the submission being recorded (NULL without a device)
 VkCommandBuffer vka_rp_cb(void) { return g_cb; }
-void vka_rp_abort(VkCommandBuffer cb) { if (cb && cb == g_cb) g_cb = VK_NULL_HANDLE; }
+void vka_rp_abort(VkCommandBuffer cb) {
+    if (cb && cb == g_cb) {
+        vka_enc_stop();
+        g_cb = VK_NULL_HANDLE;
+    }
+}
 typedef struct { int kind; uint32_t mode, v, type; uint64_t addr, q0, q1; } pop;   // kind 1 event, 2 counter report, 3 frame span, 4 report marker (DM_VK_RC_LOG), 5 counted samples-passed report, 6 occlusion queries given back unread (q0..q1: their sequence numbers)
 static pop *g_post; static int g_npost, g_postcap;
 static uint64_t g_frame, g_stat_ops, g_stat_draws, g_stat_skipped;
@@ -647,8 +652,14 @@ void vka_rp_sub_begin(uint64_t reserved) {   // known before texture prepare, no
     vka_gp_sub_begin(g_cb, g_frame);
     vka_enc_start(g_cb);
     vka_barrier(g_cb);   // the host's writes to guest memory before this submission (made available by the submit), and earlier submissions' writes
-    if (!cont) { uint64_t tp0 = now_ns(); vka_tex_prepare(g_cb, reserved ? reserved : vka_fence_last() + 1); g_t_prep += now_ns() - tp0;   // inline submits are serialized; their commit takes the next fence
-                 vka_barrier(g_cb); }   // the re-uploads of CPU-written textures before the submission's draws read them
+    if (!cont) {
+        uint64_t tp0 = now_ns();
+        vka_tex_prepare(g_cb, reserved ? reserved : vka_fence_last() + 1);
+        g_t_prep += now_ns() - tp0;   // inline submits are serialized; their commit takes the next fence
+        if (!g_cb) return;            // an ordered BC readback failed; this submission will run its CPU path
+        vka_barrier(g_cb);            // the re-uploads of CPU-written textures before the submission's draws read them
+    }
+    if (!g_cb) return;
     vka_draw_sub_begin(g_cb, k);
     { void vka_pso_pause(int on); vka_pso_pause(0); }   // the game submits: resumed (gpb_drain paused the pipeline threads)
     // 150 (was 600; with DM_VK_CHUNK_PASS 150): the GPU waits for the first part while the rest is recorded, and a game that submits frame N+1 only after frame
@@ -674,17 +685,17 @@ static uint64_t gate_take(void) { uint64_t g = g_gate_next; g_gate_next = 0; ret
 VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
     if (!cb || cb != g_cb) return VK_ERROR_INITIALIZATION_FAILED;
     if (!g_slot_i || vka_rp_is_open() || vka_hung()) {
-        g_cb = VK_NULL_HANDLE;
+        vka_rp_abort(cb);
         return VK_ERROR_INITIALIZATION_FAILED;
     }
     unsigned k = (g_slot_i - 1) % NSLOT;
     if (g_slot[k].vf_on) {
-        g_cb = VK_NULL_HANDLE;
+        vka_rp_abort(cb);
         return VK_NOT_READY;
     }
     VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     VkResult r = g_slot[k].vf ? VK_SUCCESS : vk.vkCreateFence(V.dev, &fi, NULL, &g_slot[k].vf);
-    if (r) { g_cb = VK_NULL_HANDLE; return r; }
+    if (r) { vka_rp_abort(cb); return r; }
 
     // Match the replay submission boundary: deferred UBO/dispatch work and upload batches
     // must be recorded/queued before the transfer-to-host barrier, never after it.
@@ -713,7 +724,7 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
     if (r) {
         // Do not let replay record into an ended or still-pending command buffer. The slot
         // retains vf_on when submission happened, so its normal reuse path waits before reset.
-        g_cb = VK_NULL_HANDLE;
+        vka_rp_abort(cb);
         return r;
     }
 
@@ -721,7 +732,7 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     if (!r) r = vk.vkBeginCommandBuffer(cb, &bi);
-    if (r) { g_cb = VK_NULL_HANDLE; return r; }
+    if (r) { vka_rp_abort(cb); return r; }
 
     // Continue this submission in the same CB with fresh cached state.
     vka_gbar_cb(cb);
