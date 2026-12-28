@@ -1371,8 +1371,10 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
     free(copies);
     VkResult rb = vka_rp_bc_alias_readback(cb);
     if (rb != VK_SUCCESS) {
-        VRED_ONCE("Mali BC alias readback failed (%d), keeping alias dirty for retry", rb);
-        vcap_hbuf_free(&hb); free(regs); return 0;
+        // The prefix may still be pending after a fence timeout. Keep the host buffer alive:
+        // freeing it here could release memory still targeted by vkCmdCopyImageToBuffer.
+        VRED_ONCE("Mali BC alias readback failed (%d), retaining staging and dirty alias for safety", rb);
+        free(regs); return 0;
     }
 
     int all_ok = 1, wrote = 0;
