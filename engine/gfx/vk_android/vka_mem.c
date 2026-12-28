@@ -1371,7 +1371,12 @@ static int mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
         uint64_t done = mali_sync_phys(cur, rem, to_gpu);
         if (done) { cur += done; rem -= done; continue; }
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
-        if (!mapped) return 0;
+        if (!mapped) {
+            uint64_t hole = nvn_sparse_hole_run(cur, rem);
+            if (!hole) return 0;
+            cur += hole; rem -= hole;
+            continue;
+        }
         if (mapped > rem) mapped = rem;
         gpb_pool_need((const void *)(uintptr_t)physical, mapped, "Mali shadow buffer synchronization in virtual pool");
         done = mali_sync_phys(physical, mapped, to_gpu);
@@ -1396,15 +1401,23 @@ static int mali_auth_resolve_spans(uint64_t addr, uint64_t size, mali_auth_range
     uint64_t end = addr + size;
     if (vka_addr(addr, 1, NULL, NULL, NULL)) { out[0] = (mali_auth_range){addr, end, 0}; return 1; }
     int n = 0; uint64_t cur = addr, rem = size;
-    while (rem && n < 16) {
+    while (rem) {
         uint64_t physical = 0, mapped = nvn_sparse_run(cur, rem, &physical);
-        if (!mapped) break;
-        if (mapped > rem) mapped = rem;
-        out[n++] = (mali_auth_range){physical, physical + mapped, 0};
-        cur += mapped; rem -= mapped;
+        if (mapped) {
+            if (mapped > rem) mapped = rem;
+            if (n == 16) {
+                atomic_store_explicit(&g_mali_auth_oom, 1, memory_order_release);
+                return 0;
+            }
+            out[n++] = (mali_auth_range){physical, physical + mapped, 0};
+            cur += mapped; rem -= mapped;
+            continue;
+        }
+        uint64_t hole = nvn_sparse_hole_run(cur, rem);
+        if (!hole) return 0;
+        cur += hole; rem -= hole;
     }
-    if (n && rem) atomic_store_explicit(&g_mali_auth_oom, 1, memory_order_release);
-    return n;
+    return n ? n : -1;   // a fully unmapped sparse range is valid zero-filled data
 }
 static int mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
     uint64_t cur = lo;
@@ -1426,6 +1439,7 @@ static int mali_sync_preserve_auth_one(uint64_t lo, uint64_t hi) {
 int vka_mali_sync_to_gpu_preserve_auth(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size || size > UINT64_MAX - addr || atomic_load_explicit(&g_mali_auth_oom, memory_order_acquire)) return 0;
     mali_auth_range spans[16]; int n = mali_auth_resolve_spans(addr, size, spans);
+    if (n == -1) return 1;   // every byte is a valid sparse-pool hole and therefore reads as zero
     if (!n) return 0;
     for (int i = 0; i < n; i++) if (!mali_sync_preserve_auth_one(spans[i].lo, spans[i].hi)) return 0;
     return 1;
