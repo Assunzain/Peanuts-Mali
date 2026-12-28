@@ -722,6 +722,8 @@ VkResult vka_rp_bc_alias_readback(VkCommandBuffer cb) {
         }
     }
     if (r) {
+        if (r == VK_TIMEOUT) vka_device_hung("BC alias readback fence timed out");
+        else if (r == VK_ERROR_DEVICE_LOST) vka_device_lost("BC alias readback fence wait");
         // Do not let replay record into an ended or still-pending command buffer. The slot
         // retains vf_on when submission happened, so its normal reuse path waits before reset.
         vka_rp_abort(cb);
