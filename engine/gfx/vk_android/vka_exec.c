@@ -874,7 +874,16 @@ static uint64_t sub_commit(uint64_t reserved, int has_sig, uint64_t signal) {
     pop *ops = g_npost ? malloc((size_t)g_npost * sizeof *ops) : NULL; if (ops) memcpy(ops, g_post, (size_t)g_npost * sizeof *ops);
     int n = g_npost; g_npost = 0;
     ops = carry_take(fence, signal, ops, &n);
-    if (!g_cb) { if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops); return fence; }
+    if (!g_cb) {
+        // An aborted replay CB may have allocated scratch before it was discarded. Retire it
+        // when no readback-prefix fence is still pending; otherwise its slot owns that fence.
+        if (g_slot_i) {
+            unsigned k = (g_slot_i - 1) % NSLOT;
+            if (!g_slot[k].vf_on) vka_scratch_retire(fence);
+        }
+        if (signal) vka_fence_cpu(signal, ops, n, post_run); else free(ops);
+        return fence;
+    }
     vka_ub_flush();   // flush outside-pass deferred inline uniform updates before submission end
     if (VKA_ENV("DM_VK_PARTLOG", 0) && g_nx) { char zb[400]; vka_rp_zstats(zb, sizeof zb); VLOG("last part of the submission of frame %llu: %llu draws%s", (unsigned long long)g_frame, (unsigned long long)(g_stat_draws - g_chunk_d0), zb); }
     vka_disp_settle(g_cb);   // the submission's last dispatches before the steps below and the next submission's (vka_draw.c "Dispatch order")
