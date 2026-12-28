@@ -1285,7 +1285,8 @@ static int mali_bc_alias_ordered_locked(VkCommandBuffer cb, const bc_ent *ent, v
     int bpb = nvn_fmt_bpb(dst->d.format, &bw, &bh);
     int bpp = vka_bc_dst_bpp(dst->d.format);
     if (bpb <= 0 || bpp <= 0 || bw <= 0 || bh <= 0 ||
-        src->f.bpb != bpb || (bpb != 8 && bpb != 16)) return 0;
+        src->f.bpb != bpb || (bpb != 8 && bpb != 16) ||
+        (dst->f.bpb != bpp)) return 0;
     if (dst->m.z && !img_own(dst, cb)) return 0;
 
     uint64_t cap64 = ent->full || !ent->nrect ? (uint64_t)src->levels * src->layers : 0;
