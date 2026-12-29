@@ -182,11 +182,18 @@ static int th_status(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pth
 // Cached Android AThermal status (Android 11+: 0 none, 1 light, 2 moderate, 3 severe, 4 critical; -1 unavailable),
 // polled at most once per second for the background shader compile thermal guard (vka_pso.c DM_VK_THERMAL_BG).
 int vka_thermal_status(void) {
-    static _Atomic int cached = -1; static _Atomic uint64_t at;
+    static _Atomic int cached = -2; static _Atomic uint64_t at;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1, a = atomic_load_explicit(&at, memory_order_relaxed);
-    if (!a || t - a >= 1000000000ull) { atomic_store_explicit(&at, t, memory_order_relaxed); atomic_store_explicit(&cached, th_status(), memory_order_relaxed); }
-    return atomic_load_explicit(&cached, memory_order_relaxed);
+    uint64_t t = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec + 1;
+    uint64_t a = atomic_load_explicit(&at, memory_order_acquire);
+    int c = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (c == -2 || !a || t - a >= 1000000000ull) {
+        int s = th_status();
+        atomic_store_explicit(&cached, s, memory_order_relaxed);
+        atomic_store_explicit(&at, t, memory_order_release);
+        return s;
+    }
+    return c;
 }
 static int pace_thermal(float *headroom) {   // the thermal status (-1: not available) and the headroom (NaN when the platform has none)
     int s = th_status();
