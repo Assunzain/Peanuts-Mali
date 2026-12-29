@@ -1062,7 +1062,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s; UB.q.m[mi].clean = clean;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { vka_tex_gw_sync_cpu_to_gpu(addr, run, 1); g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { if (!vka_tex_gw_sync_cpu_to_gpu(addr, run, 1)) return 0; g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
     g_ubs_copy++;   // DM_VK_UB_STATS
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
@@ -1286,7 +1286,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (VKA_ENV("DM_VK_SB_UNBOUNDED", 1)) size = 0;
     uint64_t run = vka_gpu_addr_run(addr, size ? size : V.sb_range, &b, &o);
     uint64_t sync_len = want && want < V.sb_range ? want : V.sb_range;
-    if (run) vka_tex_gw_sync_cpu_to_gpu(addr, sync_len, 1);
+    if (run && !vka_tex_gw_sync_cpu_to_gpu(addr, sync_len, 1)) return 0;
     // a range of a virtual pool across several runs of physical memory, as one sparse buffer. Only an address that is in a virtual pool: any other buffer keeps the
     // first run (or, not placed, is counted below), so games without virtual pools bind as before (nvn_sparse_run is 0 at once while no virtual pool exists)
     uint64_t ph;
@@ -1608,7 +1608,7 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
             VRED("shader %016llx binding %u: texture ID %d is not a buffer texture this device can bind as a %s texel buffer: it reads as an empty one (%s)", (unsigned long long)sh->key, r->binding, tid, storage ? "storage" : "uniform", why); }
         return VK_NULL_HANDLE; }
     VkBuffer b; VkDeviceSize o; uint64_t run = vka_gpu_addr_run(addr, bytes, &b, &o);   // virtual pool texel buffers
-    if (run) vka_tex_gw_sync_cpu_to_gpu(addr, bytes, 1);
+    if (run && !vka_tex_gw_sync_cpu_to_gpu(addr, bytes, 1)) return VK_NULL_HANDLE;
     uint32_t al = (uint32_t)V.props.limits.minTexelBufferOffsetAlignment; if (!al) al = 1;
     if (VKA_ENV("DM_VK_TBUF_LOG", 0)) {   // DM_VK_TBUF_LOG=<lines> (diagnostic, live): each texel buffer binding as it is resolved: where, how large, its view format and texel size, in place or copied, its first words
         static _Atomic int nl; if (atomic_fetch_add(&nl, 1) < VKA_ENV("DM_VK_TBUF_LOG", 0)) { uint32_t w[8] = {0}; float fl[8]; cpu_read(addr, w, bytes < 32 ? (size_t)bytes : 32); memcpy(fl, w, 32);
@@ -2452,7 +2452,7 @@ static void vin_bind(const vka_dstate *d) {
         if (addr && size) { VkBuffer cb; VkDeviceSize co; uint64_t run;   // a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
                     if (VRC[st].addr == addr && VRC[st].size == size && vka_gmem_gen_eq(VRC[st].gen, vg)) { cb = VRC[st].buf; co = VRC[st].off; run = size; }
                     else { run = vka_gpu_addr_run(addr, size, &cb, &co); VRC[st] = run == size ? (typeof(VRC[0])){addr, size, vg, cb, co} : (typeof(VRC[0])){0}; }
-                    if (run) { vka_tex_gw_sync_cpu_to_gpu(addr, run, 1); b = cb; o = co; sz = run; } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); } }   // counted
+                    if (run) { if (vka_tex_gw_sync_cpu_to_gpu(addr, run, 1)) { b = cb; o = co; sz = run; } else { static _Atomic unsigned sync_fail; if (atomic_fetch_add(&sync_fail, 1) < 8) VRED("vertex stream at %#llx: Mali guest-to-shadow sync failed; binding zero stream", (unsigned long long)addr); } } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); } }   // counted
         vb_set(st, b, o, sz, &n0, &nn, rb, ro, rs);
     }
     if (VI.zero) vb_set(VI.zb, g_vdef.buf, g_vdef.off, sizeof g_vdef_words, &n0, &nn, rb, ro, rs);
@@ -2976,8 +2976,7 @@ int vka_mdi_gpu(int indexed, int prim, uint32_t n, uint32_t stride) {   // bound
 }
 // The multi-draw's records and its count, each in one buffer range: the GPU reads the count and at most n records from them
 static int mdi_ranges(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, uint32_t rec, VkBuffer *b, VkDeviceSize *o, VkBuffer *cb, VkDeviceSize *co) {
-    vka_tex_gw_sync_cpu_to_gpu(ind, vkdi_arg_span(n, st, rec), 1);
-    vka_tex_gw_sync_cpu_to_gpu(cnt, 4, 1);
+    if (!vka_tex_gw_sync_cpu_to_gpu(ind, vkdi_arg_span(n, st, rec), 1) || !vka_tex_gw_sync_cpu_to_gpu(cnt, 4, 1)) return 0;
     return vka_gpu_addr(ind, vkdi_arg_span(n, st, rec), b, o) && !(*o & 3) && vka_gpu_addr(cnt, 4, cb, co) && !(*co & 3);   // bounded draw ranges + virtual pools
 }
 // They are not: the count as the CPU reads it now (as before), a draw per record below it
@@ -2985,7 +2984,7 @@ static void mdi_cpu(int indexed, uint64_t ind, uint64_t cnt, uint32_t n, uint32_
     uint32_t c = 0; if (!cpu_read(cnt, &c, 4)) return;
     VRED_ONCE("indirect-count multi-draw whose records or count are not one buffer range each: its count read on the CPU at replay");
     for (uint32_t i = 0; i < c && i < n; i++) {
-        vka_tex_gw_sync_cpu_to_gpu(ind + (uint64_t)i * st, indexed ? 20 : 16, 1);
+        if (!vka_tex_gw_sync_cpu_to_gpu(ind + (uint64_t)i * st, indexed ? 20 : 16, 1)) return;
         VkBuffer b; VkDeviceSize o; if (!vka_gpu_addr(ind + (uint64_t)i * st, indexed ? 20 : 16, &b, &o) || (o & 3)) continue;   // virtual pools
         if (indexed) vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); else vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16);
     }
@@ -3613,7 +3612,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
     } else if (mesh) {   // count workgroups of the task shader, or of the mesh shader without one (the device's limit per dimension: maxTaskWorkGroupCount / maxMeshWorkGroupCount, 65535 on the Adreno 840)
         if (ind) {
             VkBuffer b; VkDeviceSize o;
-            vka_tex_gw_sync_cpu_to_gpu(ind, 12, 1);
+            if (!vka_tex_gw_sync_cpu_to_gpu(ind, 12, 1)) SKIPU(UNP_INDIRECT, ind, "indirect mesh draw record at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind);
             if (!vka_mdx_args(ind, &b, &o)) SKIPU(UNP_INDIRECT, ind, /* counted */ "indirect mesh draw record at %#llx not in placed guest RAM, or its {count, 1, 1} copy not made: skipped", (unsigned long long)ind);
             if (vk.vkCmdDrawMeshTasksIndirectEXT) vk.vkCmdDrawMeshTasksIndirectEXT(g_cb, b, o, 1, 12);
             else SKIPD(VKS_FEATURE, "vkCmdDrawMeshTasksIndirectEXT not available: skipped");
@@ -3640,7 +3639,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
         vk.vkCmdDrawIndexed(g_cb, nout, inst, 0, di ? di->base_vertex : 0, binst);
     } else if (dw) {
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
-                   if (!mdi_n) vka_tex_gw_sync_cpu_to_gpu(ind, 16, 1);
+                   if (!mdi_n && !vka_tex_gw_sync_cpu_to_gpu(ind, 16, 1)) SKIPU(UNP_INDIRECT, ind, "indirect draw arguments at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind);
                    VRED_ONCE("indirect draws: outside vertex shaders, the driver segment's base instance (c0 + 0x644) reads the record's, not the GPU's");
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 16, &b, &o, &cb, &co)) vk.vkCmdDrawIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(0, ind, mdi, mdi_n, mdi_st); }
                    else { if (!vka_gpu_addr(ind, 16, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
@@ -3668,12 +3667,12 @@ DRAW_STEP void draw_emit(draw_st *c) {
         else {
             uint64_t run = vka_gpu_addr_run(di->ibuf, ind ? UINT64_MAX : ibytes, &ib, &io);   // bounded index range
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
-            if (ibytes) vka_tex_gw_sync_cpu_to_gpu(di->ibuf, ibytes, 1);
+            if (ibytes && !vka_tex_gw_sync_cpu_to_gpu(di->ibuf, ibytes, 1)) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx: Mali guest-to-shadow sync failed; draw skipped", (unsigned long long)di->ibuf);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
         }
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
-                   if (!mdi_n) vka_tex_gw_sync_cpu_to_gpu(ind, 20, 1);
+                   if (!mdi_n && !vka_tex_gw_sync_cpu_to_gpu(ind, 20, 1)) SKIPU(UNP_INDIRECT, ind, "indexed indirect arguments at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind);
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co)) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }
                    else { if (!vka_gpu_addr(ind, 20, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); } }
@@ -3972,7 +3971,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     if (!p) { g_skipped++; if (vka_pso_last_pending()) g_skip_warm++; else g_skip_dev[VKS_PIPELINE]++; return; }   // g_skip_warm
     d->b.dispatch[0] = (uint32_t)dp->x; d->b.dispatch[1] = (uint32_t)dp->y; d->b.dispatch[2] = (uint32_t)dp->z; d->b.nvn2 = (uint32_t)vka_nvn2();
     VkBuffer ib = VK_NULL_HANDLE; VkDeviceSize io = 0;
-    if (dp->ind) vka_tex_gw_sync_cpu_to_gpu(dp->ind, 12, 1);
+    if (dp->ind && !vka_tex_gw_sync_cpu_to_gpu(dp->ind, 12, 1)) SKIPU(UNP_INDIRECT, dp->ind, "indirect dispatch arguments at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)dp->ind);
     if (dp->ind && (!vka_gpu_addr(dp->ind, 12, &ib, &io) || (io & 3))) SKIPU(UNP_INDIRECT, dp->ind, /* counted + virtual pool */ "indirect dispatch arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)dp->ind);
     uint32_t sb = spill_bytes(sh[5]); uint64_t ns = 0;   // shared memory in the spill buffer: the slices this dispatch binds (spill_buf)
     if (sb) {
