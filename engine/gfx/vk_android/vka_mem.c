@@ -1612,8 +1612,11 @@ int vka_mali_sync_ro(uint64_t addr, uint64_t size) {
     return 1;
 }
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size) return;
-    mali_sync_dir(addr, size, 0);
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+    /* Keep GPU authority until every mapped shadow segment has reached guest RAM.
+     * Clearing it after a partial/failed readback can make stale guest bytes look
+     * authoritative and permanently lose the GPU's newer contents. */
+    if (!mali_sync_dir(addr, size, 0)) return;
     vka_mali_auth_clear_range(addr, size);
     vka_mali_sync_invalidate_range(addr, size);
 }
