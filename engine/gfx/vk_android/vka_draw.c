@@ -2976,11 +2976,13 @@ int vka_mdi_gpu(int indexed, int prim, uint32_t n, uint32_t stride) {   // bound
 }
 // The multi-draw's records and its count, each in one buffer range: the GPU reads the count and at most n records from them
 static int mdi_ranges(uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st, uint32_t rec, VkBuffer *b, VkDeviceSize *o, VkBuffer *cb, VkDeviceSize *co) {
-    if (!vka_tex_gw_sync_cpu_to_gpu(ind, vkdi_arg_span(n, st, rec), 1) || !vka_tex_gw_sync_cpu_to_gpu(cnt, 4, 1)) return 0;
+    if (!vka_tex_gw_sync_cpu_to_gpu(ind, vkdi_arg_span(n, st, rec), 1) || !vka_tex_gw_sync_cpu_to_gpu(cnt, 4, 1)) return -1;
     return vka_gpu_addr(ind, vkdi_arg_span(n, st, rec), b, o) && !(*o & 3) && vka_gpu_addr(cnt, 4, cb, co) && !(*co & 3);   // bounded draw ranges + virtual pools
 }
 // They are not: the count as the CPU reads it now (as before), a draw per record below it
 static void mdi_cpu(int indexed, uint64_t ind, uint64_t cnt, uint32_t n, uint32_t st) {
+    if (V.mali_staging && !vka_mali_auth_wait_reconcile(cnt, 4)) return;
+    if (!vka_tex_gw_sync_cpu_to_gpu(cnt, 4, 1)) return;
     uint32_t c = 0; if (!cpu_read(cnt, &c, 4)) return;
     VRED_ONCE("indirect-count multi-draw whose records or count are not one buffer range each: its count read on the CPU at replay");
     for (uint32_t i = 0; i < c && i < n; i++) {
@@ -3641,7 +3643,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    if (!mdi_n && !vka_tex_gw_sync_cpu_to_gpu(ind, 16, 1)) SKIPU(UNP_INDIRECT, ind, "indirect draw arguments at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind);
                    VRED_ONCE("indirect draws: outside vertex shaders, the driver segment's base instance (c0 + 0x644) reads the record's, not the GPU's");
-                   if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 16, &b, &o, &cb, &co)) vk.vkCmdDrawIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(0, ind, mdi, mdi_n, mdi_st); }
+                   if (mdi_n) { int mr = mdi_ranges(ind, mdi, mdi_n, mdi_st, 16, &b, &o, &cb, &co); if (mr < 0) SKIPU(UNP_INDIRECT, ind, "indirect multi-draw at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind); if (mr) vk.vkCmdDrawIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(0, ind, mdi, mdi_n, mdi_st); }
                    else { if (!vka_gpu_addr(ind, 16, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndirect(g_cb, b, o, 1, 16); } }
         else { if (tfc) vka_tf_begin(g_cb); vk.vkCmdDraw(g_cb, (uint32_t)dw->count, inst, (uint32_t)dw->first, binst); if (tfc) vka_tf_end(g_cb); }   // tfc: the transform feedback capture around it (vka_tf.c)
@@ -3673,7 +3675,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    if (!mdi_n && !vka_tex_gw_sync_cpu_to_gpu(ind, 20, 1)) SKIPU(UNP_INDIRECT, ind, "indexed indirect arguments at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind);
-                   if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co)) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }
+                   if (mdi_n) { int mr = mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co); if (mr < 0) SKIPU(UNP_INDIRECT, ind, "indexed indirect multi-draw at %#llx: Mali guest-to-shadow sync failed; skipped", (unsigned long long)ind); if (mr) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }
                    else { if (!vka_gpu_addr(ind, 20, &b, &o) || (o & 3)) SKIPU(UNP_INDIRECT, ind, /* counted + virtual pools */ "indirect draw arguments at %#llx are not in placed guest RAM: skipped", (unsigned long long)ind);
                           vk.vkCmdDrawIndexedIndirect(g_cb, b, o, 1, 20); } }
         else if (istart) {   // the run's first draw: indirect, its instance count raised by the draws that join
