@@ -1,3 +1,4 @@
+# Rebuild includes Mali shadow-pool placement timing diagnostics.
 name: Build Peanuts Native APK (Optimasi)
 
 on:
