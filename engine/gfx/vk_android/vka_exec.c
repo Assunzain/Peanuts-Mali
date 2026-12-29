@@ -866,12 +866,22 @@ int gpb_wait(uint64_t fence, uint64_t timeout_ns) {
         double t0 = ms_now(); int r = vka_wait_done(fence, timeout_ns);
         if (atomic_fetch_sub(&g_synclog, 1) > 0) VLOG("sync wait: frame %llu fence %llu (last reserved %llu, queued %llu, done %s): %.2f-%.2f ms, %.2f ms", (unsigned long long)g_frame, (unsigned long long)fence,
                                                 (unsigned long long)vka_fence_last(), (unsigned long long)vka_fence_queued(), r ? "yes" : "timeout", t0, ms_now(), ms_now() - t0);
+        if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done());
         return r;
     }
-    return vka_wait_done(fence, timeout_ns);
+    int r = vka_wait_done(fence, timeout_ns);
+    if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done());
+    return r;
 }
-int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) { return vka_wait_done(fence, timeout_ns); }
-void gpb_finish(void) { vka_wait_done(vka_fence_last(), UINT64_MAX); }
+int gpb_wait_acq(uint64_t fence, uint64_t timeout_ns) {
+    int r = vka_wait_done(fence, timeout_ns);
+    if (r && V.mali_staging) vka_tex_gw_sync_done(vka_done());
+    return r;
+}
+void gpb_finish(void) {
+    vka_wait_done(vka_fence_last(), UINT64_MAX);
+    if (V.mali_staging) vka_tex_gw_sync_done(vka_done());
+}
 void gpb_present_flush(void);
 void vka_pso_pause(int on);
 void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }

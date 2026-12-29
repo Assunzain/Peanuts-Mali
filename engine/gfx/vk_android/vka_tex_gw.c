@@ -300,6 +300,20 @@ void vka_tex_gw_commit(uint64_t fence) {   // the writes recorded since the last
     for (int i = 0; i < GML_N; i++) if (g_gml[i].used && !g_gml[i].fence) g_gml[i].fence = fence;
     pthread_mutex_unlock(&g_tmu);
 }
+void vka_tex_gw_sync_done(uint64_t done) {
+    if (!V.mali_staging) return;
+    struct { uint64_t lo, hi; } tmp[64];
+    int n = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = 0; i < g_ngw && n < 64; i++) {
+        gw_t *w = &g_gw[i];
+        if (!w->fence || w->fence > done || w->mali_synced || w->hi <= w->lo) continue;
+        w->mali_synced = 1;
+        tmp[n].lo = w->lo; tmp[n].hi = w->hi; n++;
+    }
+    pthread_mutex_unlock(&g_tmu);
+    for (int i = 0; i < n; i++) vka_mali_sync_from_gpu(tmp[i].lo, tmp[i].hi - tmp[i].lo);
+}
 static void gw_put(const gw_t *w, uint8_t *c, uint64_t a, uint64_t lo, uint64_t hi);
 // The storage [mem, mem + n) as the GPU sees it after the writes recorded so far: NULL = memory as it is (no pending write over it), else a malloc'd copy with the pending writes
 // applied in order. *seen = the newest write the content includes with every older one (the writes not done and not applied, opaque ones, cap it). Caller holds g_tmu
