@@ -11,6 +11,7 @@
 #include "vka_bc_dec.h"
 #include "vka_capture.h"
 #include "vka_bc_gpu.h"
+#include "vka_bc_alias.h"
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -1181,23 +1182,17 @@ typedef struct {
     int wrote;
 } bc_alias_reg;
 static uint32_t bc_alias_mip_dim(uint32_t n, uint32_t lv) {
-    return lv < 32 && (n >> lv) ? (n >> lv) : 1;
+    return vka_bc_alias_mip_dim(n, lv);
 }
 static int bc_alias_clip(uint32_t sw, uint32_t sh, uint32_t dw, uint32_t dh,
                          uint32_t bw, uint32_t bh, bc_rect *blk, bc_rect *px) {
-    if (!sw || !sh || !dw || !dh || !bw || !bh || !blk || !px ||
-        sw != (dw - 1) / bw + 1 || sh != (dh - 1) / bh + 1 ||
-        blk->x >= sw || blk->y >= sh || !blk->w || !blk->h) return 0;
-    if (blk->w > sw - blk->x) blk->w = sw - blk->x;
-    if (blk->h > sh - blk->y) blk->h = sh - blk->y;
-    px->x = blk->x * bw; px->y = blk->y * bh;
-    if (px->x >= dw || px->y >= dh) return 0;
-    uint32_t right = dw - px->x, bottom = dh - px->y;
-    uint64_t pw = (uint64_t)blk->w * bw, ph = (uint64_t)blk->h * bh;
-    px->w = pw > right ? right : (uint32_t)pw;
-    px->h = ph > bottom ? bottom : (uint32_t)ph;
+    if (!blk || !px) return 0;
+    vka_bc_rect blocks = {blk->x, blk->y, blk->w, blk->h}, pixels = {0};
+    if (!vka_bc_alias_clip(sw, sh, dw, dh, bw, bh, &blocks, &pixels)) return 0;
+    blk->w = blocks.w; blk->h = blocks.h;
+    px->x = pixels.x; px->y = pixels.y; px->w = pixels.w; px->h = pixels.h;
     px->lv = blk->lv; px->l0 = blk->l0; px->nl = blk->nl;
-    return px->w && px->h;
+    return 1;
 }
 static int bc_alias_overlap(const bc_alias_reg *a, const bc_alias_reg *b) {
     return a->lv == b->lv && a->ly == b->ly &&
