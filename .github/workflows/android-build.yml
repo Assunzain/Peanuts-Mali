@@ -1,12 +1,16 @@
-name: Build Peanuts Native APK
+name: Build Peanuts Native (signed update)
 
 on:
   push:
-    branches: [ main", "tes" ]
+    branches: [ tes ]
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: signed-apk-tes
+  cancel-in-progress: false
 
 jobs:
   build-apk:
@@ -19,6 +23,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check release signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.NX_SIGN_KEYSTORE_B64 }}
+          SIGN_ALIAS: ${{ secrets.NX_SIGN_ALIAS }}
+          SIGN_PASS: ${{ secrets.NX_SIGN_PASS }}
+        run: |
+          test -n "$KEYSTORE_B64" || { echo "::error::Missing Actions secret NX_SIGN_KEYSTORE_B64"; exit 1; }
+          test -n "$SIGN_ALIAS" || { echo "::error::Missing Actions secret NX_SIGN_ALIAS"; exit 1; }
+          test -n "$SIGN_PASS" || { echo "::error::Missing Actions secret NX_SIGN_PASS"; exit 1; }
+          KEYSTORE="$RUNNER_TEMP/peanuts-release.jks"
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$KEYSTORE"
+          test -s "$KEYSTORE" || { echo "::error::Decoded keystore is empty"; exit 1; }
+          echo "NX_SIGN_STORE=$KEYSTORE" >> "$GITHUB_ENV"
+          echo "NX_SIGN_ALIAS=$SIGN_ALIAS" >> "$GITHUB_ENV"
+          echo "NX_SIGN_PASS=$SIGN_PASS" >> "$GITHUB_ENV"
+
       - name: Set up JDK 17
         uses: actions/setup-java@v5
         with:
@@ -26,7 +46,7 @@ jobs:
           java-version: '17'
           cache: 'gradle'
 
-      - name: Siapkan Android local.properties dan NDK 28.2.13676358
+      - name: Prepare Android SDK and NDK 28.2.13676358
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           echo "sdk.dir=$SDK_DIR" > app/local.properties
@@ -35,7 +55,7 @@ jobs:
           "$SDKMGR" "ndk;28.2.13676358"
           echo "ANDROID_NDK_HOME=$SDK_DIR/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-      - name: Siapkan Rust target aarch64-linux-android
+      - name: Install Rust Android target
         run: |
           if ! command -v rustup >/dev/null 2>&1; then
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
@@ -45,17 +65,16 @@ jobs:
             rustup target add aarch64-linux-android
           fi
 
-      - name: Unduh tabel kits/tables
+      - name: Fetch kits and tables
         run: python3 scripts/tables.py get
 
-      - name: Bangun packer stage Android
+      - name: Build Android packer stage
         run: |
           sudo apt-get update
           sudo apt-get install -y zsh
           zsh scripts/ondevice-stage.sh "$RUNNER_TEMP/pack-work"
 
-
-      - name: Bangun ekstensi Yaz0 (_nxyaz0.so)
+      - name: Build Yaz0 extension (_nxyaz0.so)
         run: |
           WORK="$RUNNER_TEMP/pack-work"
           PY_PREFIX="$WORK/py/prefix"
@@ -72,36 +91,43 @@ jobs:
           "$NDK_BIN/llvm-strip" --strip-debug "$OUT"
           ls -lh "$OUT"
 
-      - name: Beri izin eksekusi Gradle Wrapper
+      - name: Make Gradle wrapper executable
         working-directory: app
         run: chmod +x ./gradlew
 
-      - name: Build Peanuts Native APK
+      - name: Build signed Peanuts Native release APK
         working-directory: app
         run: |
           ./gradlew \
             -PnxApp=peanuts \
-            -PnxAppId=d7300 \
-            -PnxLabel="Peanuts Native D7301" \
+            -PnxRelease=true \
             -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
             apk
-          mv out/nxnative-android-peanuts.apk out/peanuts-d7300.apk
+          mv out/nxnative-android-peanuts.apk out/peanuts-native-signed.apk
+          ls -lh out/peanuts-native-signed.apk
 
-      - name: Upload APK ke Artifacts
+      - name: Verify APK signature and package metadata
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_HOME }}
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$APKSIGNER" || { echo "::error::apksigner not found"; exit 1; }
+          "$APKSIGNER" verify --verbose --print-certs app/out/peanuts-native-signed.apk
+          "$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer" manifest application-id app/out/peanuts-native-signed.apk
+
+      - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: peanuts-native-apk
-          path: |
-            app/out/*.apk
-            app/build/outputs/apk/**/*.apk
+          name: peanuts-native-tes-signed
+          path: app/out/peanuts-native-signed.apk
           if-no-files-found: error
 
-      - name: Upload APK ke GitHub Releases
+      - name: Publish signed APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="build-${{ github.run_number }}"
-          gh release create "$TAG" app/out/*.apk \
+          TAG="tes-signed-build-${{ github.run_number }}"
+          gh release create "$TAG" app/out/peanuts-native-signed.apk \
             --target "${{ github.sha }}" \
-            --title "Peanuts Native Build #${{ github.run_number }}" \
-            --notes "Build otomatis dari commit ${{ github.sha }}."
+            --title "Peanuts Native TES signed build #${{ github.run_number }}" \
+            --notes "Signed release build from tes branch, commit ${{ github.sha }}. Install as an update only when the existing app has the same package ID and signing certificate."
