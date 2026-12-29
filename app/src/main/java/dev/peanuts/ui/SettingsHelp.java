@@ -49,6 +49,8 @@ public final class SettingsHelp {
         put(m, "Time of day", "The clock a game sees from its next start.", "The phone's clock");
         // Graphics
         put(m, "GPU driver", "The Vulkan driver games run on: the phone's own, or one you installed. A game can have its own.", "System");
+        put(m, "SoC Auto-Optimization", "Detects your Mali SoC and RAM tier to apply safe default tuning per game. Your manual settings and env.txt always take priority.", "On");
+        put(m, "Optimal profile notifications", "Shows a brief toast notification when an optimal SoC profile is applied at game launch.", "On");
         put(m, "Console mode", "Docked draws as on a TV, up to 1080p. Handheld draws as on the Switch's own screen, up to 720p, which is lighter. Unset, each game uses its own mode.", "Each game's own");
         put(m, "Resolution", "The size games with a choice of their own draw at.", "Phone 1080p");
         put(m, "Resolution scale", "Draws the game's picture at a multiple of the size the game asks for. Above 1x is sharper and needs more of the GPU, below 1x is lighter. From the next start.", "1x");
