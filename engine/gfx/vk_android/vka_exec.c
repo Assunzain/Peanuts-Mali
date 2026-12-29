@@ -966,7 +966,7 @@ void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); g
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
-    vka_tex_gw_sync_cpu_to_gpu(src, n, 1);
+    if (!vka_tex_gw_sync_cpu_to_gpu(src, n, 1)) return;
     vka_tex_gw_copy(src, dst, n);
     while (n) {
         VkBuffer sb, db; VkDeviceSize so, dof;
