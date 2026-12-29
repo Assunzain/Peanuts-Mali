@@ -106,6 +106,7 @@ run: $(B)/t_motion $(B)/t_hid $(B)/t_touch $(B)/t_gesture $(B)/t_sf $(B)/t_vorbi
 	$(B)/t_android_csalias
 # cube views' layers, NVN cubes as Vulkan faces
 	$(B)/t_android_cubeview
+	$(B)/t_android_bc_alias
 # depth feedback loop keep-pass without fb_loop
 	$(B)/t_android_dloop
 # occlusion queries out of tile memory (DM_VK_OQ_SYSMEM)
@@ -701,6 +702,12 @@ $(B)/t_android_relist: t_android_relist.c $(VKA)/vka_relist.h $(VKA)/vka_fmtlist
 run: $(B)/t_android_csalias
 $(B)/t_android_csalias: t_android_csalias.c $(VKA)/vka_csalias.h | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ $<
+# pure BCn alias geometry and dirty-rectangle helpers (vka_bc_alias.h; vka_tex.c ordered alias path)
+run: $(B)/t_android_bc_alias
+$(B)/t_android_bc_alias: t_android_bc_alias.c $(VKA)/vka_bc_alias.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -fsanitize=address,undefined -I.. -o $@ t_android_bc_alias.c
+android-bc-alias: $(B)/t_android_bc_alias
+	$(B)/t_android_bc_alias
 # a cube view's layer range, NVN cubes as Vulkan faces (vka_cubeview.h; vka_tex_desc.c cube_view_layers)
 run: $(B)/t_android_cubeview
 $(B)/t_android_cubeview: t_android_cubeview.c $(VKA)/vka_cubeview.h | $(B)
