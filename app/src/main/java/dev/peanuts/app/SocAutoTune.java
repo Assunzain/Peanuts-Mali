@@ -151,13 +151,13 @@ public final class SocAutoTune {
 
     static Tier classifyMali(String socKey, String g) {
         if (socKey.equals("MT6991") || socKey.equals("MT6989") || socKey.equals("MT6985") || socKey.equals("MT6983")
-                || socKey.equals("MT6899") || socKey.equals("MT6897") || socKey.equals("MT6896")
+                || socKey.equals("MT6899") || socKey.equals("MT6897") || socKey.equals("MT6896") || socKey.equals("MT6878")
                 || socKey.equals("ZUMA") || socKey.equals("ZUMAPRO")
                 || g.contains("IMMORTALIS") || g.contains("G720") || g.contains("G715") || g.contains("G710") || g.contains("G615")) {
             return Tier.MALI_HIGH;
         }
         if (socKey.equals("MT6895") || socKey.equals("MT6893") || socKey.equals("MT6891") || socKey.equals("MT6886")
-                || socKey.equals("MT6878") || socKey.equals("MT6877") || socKey.equals("S5E8835") || socKey.equals("S5E8825")
+                || socKey.equals("MT6877") || socKey.equals("S5E8835") || socKey.equals("S5E8825")
                 || socKey.equals("GS201")
                 || g.contains("G610") || g.contains("G68") || g.contains("G78") || g.contains("G77")) {
             return Tier.MALI_MID;
@@ -247,11 +247,19 @@ public final class SocAutoTune {
         return false;
     }
 
-    static String applyEnv(Context c, String titleId, List<String> env, List<String> userOverrides) {
-        if (!Prefs.autoTune(c)) return "[nxlaunch] auto-tune: off (disabled in Settings)";
+    static final class ApplyResult {
+        final String note, toast;
+        ApplyResult(String note, String toast) {
+            this.note = note;
+            this.toast = toast;
+        }
+    }
+
+    static ApplyResult apply(Context c, String titleId, List<String> env, List<String> userOverrides) {
+        if (!Prefs.autoTune(c)) return new ApplyResult("[nxlaunch] auto-tune: off (disabled in Settings)", null);
         Preset p = forGame(c, titleId);
         if (p.envLines.isEmpty()) {
-            return "[nxlaunch] auto-tune: skipped (" + p.chip.displayChip() + ", " + p.chip.tier.label + ")";
+            return new ApplyResult("[nxlaunch] auto-tune: skipped (" + p.chip.displayChip() + ", " + p.chip.tier.label + ")", null);
         }
         List<String> added = new ArrayList<>();
         for (String kv : p.envLines) {
@@ -263,8 +271,16 @@ public final class SocAutoTune {
                 added.add(kv);
             }
         }
-        return "[nxlaunch] auto-tune: " + p.chip.displayChip() + " [" + p.chip.tier.label + ", RAM " + p.chip.availMb + "/" + p.chip.ramMb + " MB] \u00b7 "
+        String note = "[nxlaunch] auto-tune: " + p.chip.displayChip() + " [" + p.chip.tier.label + ", RAM " + p.chip.availMb + "/" + p.chip.ramMb + " MB] \u00b7 "
                 + p.summary + " \u00b7 applied=[" + String.join(", ", added) + "]";
+        String toast = Prefs.autoTuneToast(c)
+                ? "Optimal profile applied (" + p.chip.displayChip() + "): " + p.summary
+                : null;
+        return new ApplyResult(note, toast);
+    }
+
+    static String applyEnv(Context c, String titleId, List<String> env, List<String> userOverrides) {
+        return apply(c, titleId, env, userOverrides).note;
     }
 
     static String toastText(Context c, String titleId) {

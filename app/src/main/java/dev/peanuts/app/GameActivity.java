@@ -1181,8 +1181,9 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
             dev.peanuts.play.PlayMode.complete(this, env, user);   // a Local start's mods value from what it runs, its Wi-Fi lock and room beacon; online play's lines when the start goes online (PlayMode)
-            String autoTuneNote = SocAutoTune.applyEnv(this, id, env, user);
-            String autoTuneToast = SocAutoTune.toastText(this, id);
+            SocAutoTune.ApplyResult autoTune = SocAutoTune.apply(this, id, env, user);
+            String autoTuneNote = autoTune.note;
+            String autoTuneToast = autoTune.toast;
             env.addAll(user);
             // oe::ExecuteProgram: the launch parameter the program before this one handed over (ProgramSwitchActivity), after the user's lines so that none replaces it
             String oeParam = getIntent().getStringExtra("oe_launch_param");
