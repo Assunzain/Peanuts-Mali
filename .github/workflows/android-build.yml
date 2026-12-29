@@ -2,7 +2,7 @@ name: Build Peanuts Native APK
 
 on:
   push:
-    branches: [ main", "port/vallhal-mali-to-peanuts" ]
+    branches: [ main", "tes" ]
   workflow_dispatch:
 
 permissions:
