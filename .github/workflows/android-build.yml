@@ -103,7 +103,14 @@ jobs:
             -PnxRelease=true \
             -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
             apk
-          mv out/nxnative-android-peanuts.apk out/peanuts-native-signed.apk
+          shopt -s nullglob
+          APK_FILES=(out/peanuts-native-*.apk)
+          if [ "${#APK_FILES[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one release APK in app/out; found ${#APK_FILES[@]}"
+            find build/outputs/apk/release out -maxdepth 2 -type f -name '*.apk' -print 2>/dev/null || true
+            exit 1
+          fi
+          cp "${APK_FILES[0]}" out/peanuts-native-signed.apk
           ls -lh out/peanuts-native-signed.apk
 
       - name: Verify APK signature and package metadata
