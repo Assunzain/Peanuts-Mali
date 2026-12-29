@@ -1047,11 +1047,29 @@ static int gate_slots(void) {
     }
     return atomic_load(&g_gate_slots);
 }
+// Thermal guard (idea from Valhall Native v2.0 by NeeKinG, reimplemented via 3decker-NX on Android AThermal status):
+// when thermal status >= DM_VK_THERMAL_BG (default 2 on Arm proprietary, 0 elsewhere; live), speculative background
+// compiles run one at a time and pause 50 ms each so they do not add heat while the GPU is throttling. Frame compiles are unaffected.
+int vka_thermal_bg(void) { int v = VKA_ENV("DM_VK_THERMAL_BG", V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 2 : 0); return v < 0 ? 0 : v; }
+static int gate_thermal_hot(void) {
+    static _Atomic int was = -1, said_na;
+    int thr = vka_thermal_bg();
+    if (thr <= 0) return 0;
+    int st = vka_thermal_status();
+    if (st < 0) { if (!atomic_exchange(&said_na, 1)) VLOG("thermal guard (DM_VK_THERMAL_BG=%d): Android thermal status unavailable (requires Android 11+)", thr); return 0; }
+    int hot = st >= thr, w = atomic_exchange(&was, hot);
+    if (hot != w && hot) VLOG("thermal guard (DM_VK_THERMAL_BG=%d): thermal status %d: throttling background shader compiles to 1 slot, 50 ms apart", thr, st);
+    else if (hot != w && w >= 0) VLOG("thermal guard (DM_VK_THERMAL_BG=%d): thermal status %d: background shader compiles resumed", thr, st);
+    return hot;
+}
 // frame: a compile a draw waits for (an asynchronous thread's); heavy: its shader is in the .heavy list. Returns the token gate_leave takes (-1: not gated)
 static int gate_enter(int frame, int heavy) {
     uint64_t t0 = now_ns(); int waited = 0;
+    int hot = !frame && gate_thermal_hot();
+    if (hot) usleep(50000);
     for (;;) {
         int slots = gate_slots();   // (outside the lock: a refresh reads /proc/self/maps)
+        if (hot && slots > 1) slots = 1;
         pthread_mutex_lock(&g_gate_mu);
         vkpg_state o = g_gate;   // the others: this thread's own wait left out
         if (waited) { if (frame) { if (heavy) o.frame_heavy_wait--; else o.frame_wait--; } else { if (heavy) o.spec_heavy_wait--; else o.spec_wait--; } }

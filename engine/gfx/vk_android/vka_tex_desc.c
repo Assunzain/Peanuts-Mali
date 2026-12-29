@@ -1,5 +1,6 @@
 // The texture and sampler pools as descriptor tables: registration, the per-draw ID lookups and their memo, views, samplers, pool reads (DM_VK_POOL_FB)
 #include "vka_tex_int.h"
+#include "vka_astcmode.h"
 treg_ent *g_tpage[TREG_PAGES]; unsigned g_torigin[TREG_PAGES]; int g_ntreg;   // the texture registry (vka_treg.h)
 // Remakes of images with a view format their list lacks, pending until a draw outside a pass (img_relist, below). Under g_tmu
 static vkrl g_rl;
@@ -65,6 +66,9 @@ static VkImageView image_view(vka_img *im, VkFormat fmt, VkImageViewType type, V
     _Static_assert(VKFL_USAGE_STORAGE == VK_IMAGE_USAGE_STORAGE_BIT && VKFL_FEAT_STORAGE_IMAGE == VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT, "vka_fmtlist.h usage bits");
     VkImageViewUsageCreateInfo vu = {VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO, .usage = vkfl_view_usage(im->usage, feats(fmt))};
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .pNext = vu.usage != im->usage ? &vu : NULL, .image = im->img, .viewType = type, .format = fmt, .components = *swz, .subresourceRange = {asp, level, nlevels, layer, nlayers}};
+    VkImageViewASTCDecodeModeEXT am = {VK_STRUCTURE_TYPE_IMAGE_VIEW_ASTC_DECODE_MODE_EXT, .decodeMode = VK_FORMAT_R8G8B8A8_UNORM};
+    _Static_assert(VKAM_ASTC_FIRST == VK_FORMAT_ASTC_4x4_UNORM_BLOCK && VKAM_ASTC_LAST == VK_FORMAT_ASTC_12x12_SRGB_BLOCK, "vka_astcmode.h format numbers");
+    if (vka_astc_unorm8(V.astc_mode, (int)fmt)) { am.pNext = ci.pNext; ci.pNext = &am; }
     VkImageView view = VK_NULL_HANDLE; VkResult r = vk.vkCreateImageView(V.dev, &ci, NULL, &view);
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("image view of serial %llu format %d type %d levels %u+%u layers %u+%u: %d", (unsigned long long)im->serial, fmt, type, level, nlevels, layer, nlayers, r); }
     else { view_ent *v = malloc(sizeof *v); *v = (view_ent){VIEWS(im), view, fmt, type, asp, level, nlevels, layer, nlayers, *swz, (uint8_t)(rt != 0)}; VIEWS(im) = v; }

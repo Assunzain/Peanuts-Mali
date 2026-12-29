@@ -140,6 +140,7 @@ typedef struct {
     // never (restart). cs_groups: maxComputeWorkGroupCount[0]
     int memu; uint32_t cs_groups;
     int comp_ctl;                                   // VK_EXT_image_compression_control is on: an image with a raw-bits view is made uncompressed (vka_tex.c img_create)
+    int astc_mode;                                  // VK_EXT_astc_decode_mode is on (DM_VK_ASTC_UNORM8=1): linear ASTC views decode to UNORM8 (vka_astcmode.h)
     int fb_loop;                                    // VK_EXT_attachment_feedback_loop_layout + _dynamic_state are on (DM_VK_FB_LOOP=0 leaves them off): a draw sampling its own attachment says so (vka_draw.c)
     int gl_ahb;                                     // VK_ANDROID_external_memory_android_hardware_buffer is on: a game that imports EGL shares GL textures with NVN (vka_gl.c)
     int cond_render;                                // VK_EXT_conditional_rendering is on (only with DM_VK_RC_GPU=1, restart): the GPU decides render conditions on memory (vka_exec.c, vka_rcgpu.h)
@@ -488,6 +489,8 @@ VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAsp
 VkImageView vka_rt_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);   // render-target attachment view (DM_VK_MALI_KEEP_RTVIEW)
 int vka_mali_keep_rtview(void);
 int vka_mali_no_afbc(void);
+int vka_thermal_status(void);
+int vka_thermal_bg(void);
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence);   // submission recording starts at this fence, including uploads not bound by a draw
 int vka_tex_bc_sync_any_pending(void);   // any GPU-written uncompressed aliases waiting for a compressed read
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep);   // sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)

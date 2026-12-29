@@ -218,7 +218,7 @@ static int init_once(void) {
 
     uint32_t nde = 0; vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vk.vkEnumerateDeviceExtensionProperties(V.pd, NULL, &nde, de);
-    const char *dext[28]; uint32_t ndext = 0;   // 28 (the AHardwareBuffer import below)
+    const char *dext[30]; uint32_t ndext = 0;   // 30 (AHardwareBuffer import + ASTC decode mode)
     { char q[700]; size_t qn = 0; q[0] = 0;   // the vendor's own extensions (tile properties, render pass transforms ...): what a tiler-specific path could use
       for (uint32_t i = 0; i < nde && qn < sizeof q; i++) if (strstr(de[i].extensionName, "_QCOM_")) qn += (size_t)snprintf(q + qn, sizeof q - qn, " %s", de[i].extensionName + 3);
       if (qn) VLOG("device extensions of the vendor:%s", q); }
@@ -338,6 +338,9 @@ static int init_once(void) {
     fxfb.geometryStreams = VK_FALSE; V.xfb = x_xfb && fxfb.transformFeedback;   // transform feedback (vka_tf.c): captures of stream 0 only
     V.fb_loop = x_fbl && ffbl.attachmentFeedbackLoopLayout && ffbd.attachmentFeedbackLoopDynamicState;   // feedback loops (vka_draw.c)
     V.comp_ctl = x_icc && ficc.imageCompressionControl;   // raw views without UBWC (vka_tex.c)
+    V.astc_mode = VKA_ENV("DM_VK_ASTC_UNORM8", 0) == 1 && has_ext(de, nde, VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME);
+    if (V.astc_mode) dext[ndext++] = VK_EXT_ASTC_DECODE_MODE_EXTENSION_NAME;
+    if (VKA_ENV("DM_VK_ASTC_UNORM8", 0) == 1) VLOG("DM_VK_ASTC_UNORM8=1: linear ASTC textures decoded to 8 bits per channel: %s", V.astc_mode ? "on" : "not possible, driver lacks VK_EXT_astc_decode_mode");
     fcr.inheritedConditionalRendering = VK_FALSE; V.cond_render = x_cr && fcr.conditionalRendering;   // DM_VK_RC_GPU (vka_exec.c; no secondary command buffers)
     V.imageless = f12.imagelessFramebuffer;   // (enabled with the rest of f12)
     V.draw_count = f12.drawIndirectCount;
@@ -454,8 +457,8 @@ static int init_once(void) {
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
                             .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, pdr.driverName);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry
-    VLOG("Mali workarounds: keep render-target views %d (DM_VK_MALI_KEEP_RTVIEW, Arm erratum 3786926), no AFBC on 10-bit / mixed-layout targets %d (DM_VK_MALI_NO_AFBC%s)",
-         vka_mali_keep_rtview(), vka_mali_no_afbc(), V.comp_ctl ? "" : ", VK_EXT_image_compression_control unavailable");
+    VLOG("Mali workarounds: keep render-target views %d (DM_VK_MALI_KEEP_RTVIEW, Arm erratum 3786926), no AFBC on 10-bit / mixed-layout targets %d (DM_VK_MALI_NO_AFBC%s), thermal guard %d (DM_VK_THERMAL_BG, 0 off), ASTC UNORM8 %d (DM_VK_ASTC_UNORM8)",
+         vka_mali_keep_rtview(), vka_mali_no_afbc(), V.comp_ctl ? "" : ", VK_EXT_image_compression_control unavailable", vka_thermal_bg(), V.astc_mode);
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;
