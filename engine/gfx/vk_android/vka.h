@@ -485,6 +485,9 @@ unsigned vka_tex_pfb_flags(void);              // 0: off; else the VKA_PFB_* fla
 void vka_tex_pfb_draw(void);                   // the draw or dispatch being recorded reads the pool (vka_draw.c): this submission copies the bitmap out
 void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence);   // the submission's end (vka_exec.c): the bitmap copied to a host slot and cleared
 VkImageView vka_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);
+VkImageView vka_rt_view(vka_img *im, VkFormat fmt, VkImageViewType type, VkImageAspectFlags aspect, uint32_t level, uint32_t nlevels, uint32_t layer, uint32_t nlayers, const VkComponentMapping *swz);   // render-target attachment view (DM_VK_MALI_KEEP_RTVIEW)
+int vka_mali_keep_rtview(void);
+int vka_mali_no_afbc(void);
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence);   // submission recording starts at this fence, including uploads not bound by a draw
 int vka_tex_bc_sync_any_pending(void);   // any GPU-written uncompressed aliases waiting for a compressed read
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep);   // sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)

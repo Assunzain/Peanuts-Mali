@@ -146,13 +146,34 @@ int cpuw_take(uint64_t s, int add) {   // add: insert; else: remove and say whet
     return vksm_del(&g_cpuw, s);
 }
 
+// Arm erratum 3786926 (idea from Valhall Native by NeeKinG, reimplemented via 3decker-NX): Arm's Mali driver caches attachment state by VkImageView handle
+// in vkCmdBeginRendering; reusing a destroyed render-target view's handle can reuse stale state. DM_VK_MALI_KEEP_RTVIEW (restart; default 1 on Arm proprietary):
+// 0 = destroy all views, 1 = keep views used as attachments (vka_rt_view), 2 = keep all views.
+int vka_mali_keep_rtview(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_VK_MALI_KEEP_RTVIEW"); v = e && *e ? atoi(e) : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1 : 0; if (v < 0) v = 0; }
+    return v;
+}
+static void views_destroy(view_ent *views) {
+    int keep = vka_mali_keep_rtview();
+    static _Atomic uint64_t kept;
+    for (view_ent *v = views, *n; v; v = n) {
+        n = v->next;
+        if (keep >= 2 || (keep == 1 && v->rt_used)) {
+            uint64_t k = atomic_fetch_add_explicit(&kept, 1, memory_order_relaxed) + 1;
+            if (k == 1 || (k >= 64 && !(k & (k - 1))))
+                VLOG("DM_VK_MALI_KEEP_RTVIEW=%d: kept %llu render-target image view(s) instead of destroying them (Arm erratum 3786926)", keep, (unsigned long long)k);
+        } else vk.vkDestroyImageView(V.dev, v->v, NULL);
+        free(v);
+    }
+}
 void img_destroy(void *arg) {
     vka_img *im = arg;
     if (im->par) {   // a level child: its views only (the image and its memory are its parent's)
-        for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
+        views_destroy(im->views);
         free(im->snap); free(im->sb_ph); free(im); return; }
     if (im->zold) { img_destroy(im->zold); im->zold = NULL; }   // (the zero-shared image it left: no holder is left either)
-    for (view_ent *v = im->views, *n; v; v = n) { n = v->next; vk.vkDestroyImageView(V.dev, v->v, NULL); free(v); }
+    views_destroy(im->views);
     if (im->rs) { vks_free(im->rs); vks_va_give(im->va); }   // (its binds dropped or run first)
     if (im->img) vk.vkDestroyImage(V.dev, im->img, NULL);
     vka_imem_free(&im->m);   // after the image: its run or allocation (vka_after: the GPU is done with it)
@@ -343,6 +364,26 @@ vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {
 // residency at this shape (a dense one may be made)
 // DM_VK_UBWC_RAWVIEW (default 1, every game; found on Xenoblade Chronicles: Definitive Edition): raw uint views of packed 4-byte formats (class_twin) and uncompressed
 // images that hold one (img_create_ rawv). 0: both as before. Read once with the device (restart)
+// Arm Mali AFBC workaround (idea from Valhall Native by NeeKinG, reimplemented via 3decker-NX): Arm's driver can lose track of AFBC state on images kept in
+// VK_IMAGE_LAYOUT_GENERAL when using 10-bit packed formats or mixed-layout view format lists. DM_VK_MALI_NO_AFBC (restart; requires VK_EXT_image_compression_control):
+// 0 = off, 1 = disable AFBC on 10-bit packed / mixed-layout colour or storage targets (default on Arm proprietary), 2 = disable on all uncompressed colour/storage targets.
+int vka_mali_no_afbc(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("DM_VK_MALI_NO_AFBC"); v = !V.comp_ctl ? 0 : e && *e ? atoi(e) : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1 : 0; if (v < 0) v = 0; }
+    return v;
+}
+static int is_10bit_pack(VkFormat x) {
+    return x == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || x == VK_FORMAT_A2B10G10R10_SNORM_PACK32 || x == VK_FORMAT_A2B10G10R10_UINT_PACK32 || x == VK_FORMAT_A2B10G10R10_SINT_PACK32
+        || x == VK_FORMAT_A2R10G10B10_UNORM_PACK32 || x == VK_FORMAT_A2R10G10B10_SNORM_PACK32 || x == VK_FORMAT_A2R10G10B10_UINT_PACK32 || x == VK_FORMAT_A2R10G10B10_SINT_PACK32;
+}
+static int mali_no_afbc_wants(const vka_fmt *f, const vka_img *im, VkImageUsageFlags u, const uint32_t *fls, int nfl) {
+    int mode = vka_mali_no_afbc();
+    if (mode <= 0 || f->kind > 2 || compressed(f) || !(u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
+    if (mode >= 2 || is_10bit_pack(f->vk) || im->fl.any) return 1;
+    for (int k = 0; k < nfl; k++) { VkFormat x = (VkFormat)fls[k];
+        if (x != f->vk && x != srgb_twin(f->vk) && x != raw_unorm_twin(f->vk) && srgb_twin(x) != f->vk) return 1; }
+    return 0;
+}
 static int rawview_on(void) { return VKA_ENV("DM_VK_UBWC_RAWVIEW", 1); }
 static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int res, int *why, uint64_t *need) {
     const nvn_texdesc *d = &t->d;
@@ -462,7 +503,13 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     im->usage = u; im->cflags = fl; im->nvf = (uint32_t)nfl; memcpy(im->vf, fls, sizeof im->vf);   // (fls: 2 + VKFL_MAX entries, as vf)
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, .pNext = nfl ? &fli : fcand ? (const void *)&ficc : NULL, .flags = fl, .imageType = it, .format = f->vk, .extent = {im->w, im->h, im->depth}, .mipLevels = im->levels,
         .arrayLayers = im->layers, .samples = (VkSampleCountFlagBits)im->samples, .tiling = VK_IMAGE_TILING_OPTIMAL, .usage = u, .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+    int no_afbc = !fcand && !(rawv && V.comp_ctl) && mali_no_afbc_wants(f, im, u, fls, nfl);
+    VkImageCompressionControlEXT nicc = {VK_STRUCTURE_TYPE_IMAGE_COMPRESSION_CONTROL_EXT, .pNext = ci.pNext, .flags = VK_IMAGE_COMPRESSION_DISABLED_EXT};
+    if (no_afbc) ci.pNext = &nicc;
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img);
+    if (r && no_afbc) { ci.pNext = nicc.pNext; no_afbc = 0; VRED_ONCE("DM_VK_MALI_NO_AFBC: the driver refused an image without AFBC (VkFormat %d, %d): made with AFBC as before", f->vk, r); r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img); }
+    if (!r && no_afbc) { static _Atomic unsigned n_na; unsigned c = atomic_fetch_add(&n_na, 1) + 1;
+        if (c <= 4 || !(c & (c - 1))) VLOG("DM_VK_MALI_NO_AFBC=%d: a %ux%u target of VkFormat %d made without AFBC (Arm driver; 10-bit packed or mixed-layout views); %u so far", vka_mali_no_afbc(), im->w, im->h, (int)f->vk, c); }
     if (r && fcand) { fcand = 0; fli.pNext = rawv && V.comp_ctl ? &icc : NULL; ci.pNext = nfl ? &fli : NULL; r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img); }   // (uncompressed refused: no family, as before)
     if (r && res) { VRED_ONCE("sparse residency image of serial %llu: vkCreateImage %d: dense images instead", (unsigned long long)t->serial, r); *why = 2; free(im); return NULL; }
     if (r) { VRED("texture serial %llu %ux%ux%u format %#x (VkFormat %d) levels %u layers %u samples %u: vkCreateImage %d", (unsigned long long)t->serial, im->w, im->h, im->depth, d->format, f->vk, im->levels, im->layers, im->samples, r); free(im); return NULL; }

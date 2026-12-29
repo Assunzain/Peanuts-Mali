@@ -454,6 +454,8 @@ static int init_once(void) {
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
                             .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, pdr.driverName);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry
+    VLOG("Mali workarounds: keep render-target views %d (DM_VK_MALI_KEEP_RTVIEW, Arm erratum 3786926), no AFBC on 10-bit / mixed-layout targets %d (DM_VK_MALI_NO_AFBC%s)",
+         vka_mali_keep_rtview(), vka_mali_no_afbc(), V.comp_ctl ? "" : ", VK_EXT_image_compression_control unavailable");
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;

@@ -36,7 +36,7 @@
 #include "vka_imgfam.h"   // image families: live resolution variants share one allocation (DM_VK_IMG_FAMILY)
 uint64_t vka_frame(void);
 void vka_mem_describe(uint64_t, char *, size_t);   // vka_mem.c
-typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; } view_ent;
+typedef struct view_ent { struct view_ent *next; VkImageView v; VkFormat f; VkImageViewType t; VkImageAspectFlags asp; uint32_t l0, nl, a0, na; VkComponentMapping swz; uint8_t rt_used; } view_ent;
 #define VKA_SMAP_IM vka_img
 #include "vka_smap.h"
 #define VIEWS(im) (*(view_ent **)&(im)->views)
