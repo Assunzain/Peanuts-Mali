@@ -1527,7 +1527,6 @@ void vka_tex_bc_sync_queue_full(vka_img *im) {
 }
 
 static int first_mode(const tex_t *t, const vka_fmt *f, int cpu, int rule_cpu) {
-    if (V.mali_staging) (void)vka_mali_auth_wait_reconcile((uint64_t)(uintptr_t)t->mem, t->L.size);
     int samples = t->d.samples > 1 ? t->d.samples : 1, vpool = t->pool && pool_sparse(t->pool);
     uint64_t seen; uint8_t *c = samples == 1 && t->mem && !vpool ? gw_content(t->mem, t->L.size, &seen) : NULL;   // the content the mode's "holds data" checks look at
     g_tf_first = g_tf_empty = g_tf_rule = g_tf_rkey = 0;   // (texture follow: storage_mode sets them for this texture)
@@ -1961,6 +1960,16 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             t_new = now_ns();
             linger_prune_locked();   // lingering images past their frames go (linger_keep)
             vka_tex_prune_locked();
+            // Do not classify or upload a texture from guest bytes until any earlier GPU
+            // writes to the same storage have been reconciled back to guest RAM.
+            if (V.mali_staging && !vka_mali_auth_wait_reconcile((uint64_t)(uintptr_t)t->mem, t->L.size)) {
+                static _Atomic unsigned auth_wait_failures;
+                if (atomic_fetch_add_explicit(&auth_wait_failures, 1, memory_order_relaxed) < 32)
+                    VRED("texture serial %llu: first use deferred because Mali GPU-owned storage could not be reconciled (%p+%llu)",
+                         (unsigned long long)t->serial, (const void *)t->mem, (unsigned long long)t->L.size);
+                pthread_mutex_unlock(&g_tmu);
+                return NULL;
+            }
             int cw = cpuw_take(t->serial, 0), tfcw = vksm_del(&g_tfcpuw, t->serial);   // (tfcw: the follow rule's flush mark put it in g_cpuw)
             mode = first_mode(t, &f, cw, tfcw);
             tf_new = mode == ST_TRACK && g_tf_rule;   // (the rule alone tracks it: vka_tf_takes)
