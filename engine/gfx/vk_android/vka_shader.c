@@ -1415,3 +1415,271 @@ uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t err
     if (w && (s->e->flags & DMSH_VK_F_SUBGROUP)) single_lane(s->key, DMSH_VK_STAGE_CS, &w, nb);
     return w;
 }
+
+// ---------- IC-G19: Capability-Gated ClipDistance Emulation Cache & Diagnostics ----------
+struct vka_clipmod {
+    struct vka_clipmod *next;
+    vka_clipmod_key k;
+    VkShaderModule mod;
+    uint8_t failed;
+};
+typedef struct {
+    uint32_t loc, plane_mask;
+    VkShaderModule mod;
+    uint8_t failed;
+} clip_synth_ent;
+static clip_synth_ent *g_clip_synth;
+static size_t g_clip_nsynth, g_clip_synthcap;
+static struct {
+    _Atomic uint64_t inspected, clip_supported, clip_unsupported, clip_err;
+    _Atomic uint64_t vs_lowered, fs_synth, fs_patched, mod_fail;
+    _Atomic uint64_t cache_hit, cache_miss;
+    _Atomic uint64_t pso_ok, pso_fail, pso_refused;
+    _Atomic uint64_t pso_ns_total, pso_ns_max;
+} g_clip_st;
+
+int vka_shader_clip_inspect(vka_shader *s, void *out_info) {
+    vka_spv_clip_info *out = (vka_spv_clip_info *)out_info;
+    if (!s || !s->lib || !s->e) {
+        if (out) { memset(out, 0, sizeof *out); out->status = VKA_SPV_CLIP_ERROR; snprintf(out->reason, sizeof out->reason, "no_shader_library_entry"); }
+        return VKA_SPV_CLIP_ERROR;
+    }
+    if (atomic_load_explicit(&s->clip_insp, memory_order_acquire)) {
+        if (out) {
+            if (s->clip_info) *out = *(const vka_spv_clip_info *)s->clip_info;
+            else { memset(out, 0, sizeof *out); out->status = (vka_spv_clip_status)s->clip_status; }
+        }
+        return (int)s->clip_status;
+    }
+    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
+    char err[128] = "";
+    size_t nb = 0;
+    uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    vka_spv_clip_info tmp;
+    memset(&tmp, 0, sizeof tmp);
+    if (!w) {
+        tmp.status = VKA_SPV_CLIP_ERROR;
+        snprintf(tmp.reason, sizeof tmp.reason, "%s", err[0] ? err : "missing_base_module");
+    } else {
+        prep_words(s->e, s->key, &w, &nb);
+        vka_spv_clip_inspect(w, nb / 4, &tmp);
+        free(w);
+    }
+    pthread_mutex_lock(&g_mu);
+    if (!atomic_load_explicit(&s->clip_insp, memory_order_relaxed)) {
+        if (tmp.status != VKA_SPV_CLIP_NONE || s->e->stage == DMSH_VK_STAGE_FS) {
+            vka_spv_clip_info *ci = malloc(sizeof *ci);
+            if (ci) { *ci = tmp; s->clip_info = ci; }
+            else { tmp.status = VKA_SPV_CLIP_ERROR; snprintf(tmp.reason, sizeof tmp.reason, "out_of_memory"); }
+        }
+        s->clip_status = (int8_t)tmp.status;
+        atomic_store_explicit(&s->clip_insp, 1, memory_order_release);
+        atomic_fetch_add_explicit(&g_clip_st.inspected, 1, memory_order_relaxed);
+        if (tmp.status == VKA_SPV_CLIP_SUPPORTED) atomic_fetch_add_explicit(&g_clip_st.clip_supported, 1, memory_order_relaxed);
+        else if (tmp.status == VKA_SPV_CLIP_UNSUPPORTED) atomic_fetch_add_explicit(&g_clip_st.clip_unsupported, 1, memory_order_relaxed);
+        else if (tmp.status == VKA_SPV_CLIP_ERROR) atomic_fetch_add_explicit(&g_clip_st.clip_err, 1, memory_order_relaxed);
+    }
+    int st = (int)s->clip_status;
+    if (out) {
+        if (s->clip_info) *out = *(const vka_spv_clip_info *)s->clip_info;
+        else { memset(out, 0, sizeof *out); out->status = (vka_spv_clip_status)st; }
+    }
+    pthread_mutex_unlock(&g_mu);
+    return st;
+}
+
+VkShaderModule vka_shader_clip_module(vka_shader *s, const vka_clipmod_key *key, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    if (!s || !s->lib || !s->e || !key) { if (err && errn) snprintf(err, errn, "invalid_args"); return VK_NULL_HANDLE; }
+    vka_clipmod_key k;
+    memset(&k, 0, sizeof k);
+    k.variant = key->variant; k.vin_u = key->vin_u; k.vin_s = key->vin_s;
+    k.fout_u = key->fout_u; k.fout_s = key->fout_s;
+    k.tex_u = key->tex_u; k.tex_s = key->tex_s;
+    k.loc = key->loc; k.plane_mask = key->plane_mask; k.is_fs = key->is_fs;
+
+    pthread_mutex_lock(&g_mu);
+    for (struct vka_clipmod *x = s->clip; x; x = x->next) {
+        if (!memcmp(&x->k, &k, sizeof k)) {
+            VkShaderModule m = x->mod;
+            int failed = x->failed;
+            pthread_mutex_unlock(&g_mu);
+            atomic_fetch_add_explicit(&g_clip_st.cache_hit, 1, memory_order_relaxed);
+            if (failed && err && errn) snprintf(err, errn, "cached_failure");
+            return m ? (k.is_fs ? vka_shader_pfb_pick(m, 1, 0) : m) : VK_NULL_HANDLE;
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    atomic_fetch_add_explicit(&g_clip_st.cache_miss, 1, memory_order_relaxed);
+
+    char lerr[256] = "";
+    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, k.variant);
+    size_t nb = 0;
+    uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, lerr, sizeof lerr) : NULL;
+    if (!m) snprintf(lerr, sizeof lerr, "no module of variant %d", k.variant);
+    if (w) prep_words(s->e, s->key, &w, &nb);
+    size_t on = 0; uint32_t *o = NULL;
+    if (w && !k.is_fs && (k.vin_u | k.vin_s)) {
+        o = vka_spv_vin_retype(w, nb / 4, k.vin_u, k.vin_s, &on, lerr, sizeof lerr);
+        free(w); w = o; nb = on * 4;
+    }
+    if (w && k.is_fs && (k.fout_u | k.fout_s)) {
+        o = vka_spv_fout_retype(w, nb / 4, k.fout_u, k.fout_s, &on, lerr, sizeof lerr);
+        free(w); w = o; nb = on * 4;
+    }
+    if (w && (k.tex_u | k.tex_s)) {
+        o = vka_spv_img_retype(w, nb / 4, (uint32_t)vka_shader_tex_range(s) * DMSH_VK_STAGE_BINDINGS, k.tex_u, k.tex_s, &on, lerr, sizeof lerr);
+        free(w); w = o; nb = on * 4;
+    }
+
+    o = NULL; on = 0;
+    if (w) {
+        o = k.is_fs ? vka_spv_clip_inject_fs(w, nb / 4, k.loc, k.plane_mask, &on, lerr, sizeof lerr)
+                    : vka_spv_clip_lower_vs(w, nb / 4, k.loc, k.plane_mask, NULL, &on, lerr, sizeof lerr);
+    }
+    VkShaderModule mod = VK_NULL_HANDLE;
+    if (o) {
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
+        VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
+        if (r || !mod) { snprintf(lerr, sizeof lerr, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; }
+    }
+    free(w); free(o);
+
+    if (!mod) {
+        atomic_fetch_add_explicit(&g_clip_st.mod_fail, 1, memory_order_relaxed);
+        if (err && errn) snprintf(err, errn, "%s", lerr[0] ? lerr : "clip_module_failed");
+    } else {
+        uint64_t cnt = atomic_fetch_add_explicit(k.is_fs ? &g_clip_st.fs_patched : &g_clip_st.vs_lowered, 1, memory_order_relaxed) + 1;
+        if (cnt <= 16 || !(cnt & (cnt - 1))) {
+            VLOG("[clip-emu] %s %016llx loc=%u mask=0x%x var=%d (total=%llu bytes=%zu)",
+                 k.is_fs ? "fs-prologue" : "vs-lowered", (unsigned long long)s->key, k.loc, k.plane_mask, k.variant,
+                 (unsigned long long)cnt, on * 4);
+        }
+    }
+
+    pthread_mutex_lock(&g_mu);
+    for (struct vka_clipmod *x = s->clip; x; x = x->next) {
+        if (!memcmp(&x->k, &k, sizeof k)) {
+            VkShaderModule had = x->mod;
+            pthread_mutex_unlock(&g_mu);
+            if (mod && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
+            return had ? (k.is_fs ? vka_shader_pfb_pick(had, 1, 0) : had) : VK_NULL_HANDLE;
+        }
+    }
+    struct vka_clipmod *v = malloc(sizeof *v);
+    if (v) { v->next = s->clip; v->k = k; v->mod = mod; v->failed = (mod == VK_NULL_HANDLE); s->clip = v; }
+    pthread_mutex_unlock(&g_mu);
+    return mod ? (k.is_fs ? vka_shader_pfb_pick(mod, 1, 0) : mod) : VK_NULL_HANDLE;
+}
+
+VkShaderModule vka_shader_clip_synth_fs(uint32_t loc, uint32_t plane_mask, char *err, size_t errn) {
+    if (err && errn) err[0] = 0;
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_clip_nsynth; i++) {
+        if (g_clip_synth[i].loc == loc && g_clip_synth[i].plane_mask == plane_mask) {
+            VkShaderModule m = g_clip_synth[i].mod;
+            int failed = g_clip_synth[i].failed;
+            pthread_mutex_unlock(&g_mu);
+            atomic_fetch_add_explicit(&g_clip_st.cache_hit, 1, memory_order_relaxed);
+            if (failed && err && errn) snprintf(err, errn, "cached_synth_failure");
+            return m;
+        }
+    }
+    pthread_mutex_unlock(&g_mu);
+    atomic_fetch_add_explicit(&g_clip_st.cache_miss, 1, memory_order_relaxed);
+
+    char lerr[256] = "";
+    size_t on = 0;
+    uint32_t *o = vka_spv_clip_synth_fs(loc, plane_mask, &on, lerr, sizeof lerr);
+    VkShaderModule mod = VK_NULL_HANDLE;
+    if (o) {
+        VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
+        VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
+        if (r || !mod) { snprintf(lerr, sizeof lerr, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; }
+        free(o);
+    }
+    if (!mod) {
+        atomic_fetch_add_explicit(&g_clip_st.mod_fail, 1, memory_order_relaxed);
+        if (err && errn) snprintf(err, errn, "%s", lerr[0] ? lerr : "synth_fs_failed");
+    } else {
+        uint64_t cnt = atomic_fetch_add_explicit(&g_clip_st.fs_synth, 1, memory_order_relaxed) + 1;
+        VLOG("[clip-emu] fs-synth loc=%u mask=0x%x (total=%llu bytes=%zu)", loc, plane_mask, (unsigned long long)cnt, on * 4);
+    }
+
+    pthread_mutex_lock(&g_mu);
+    for (size_t i = 0; i < g_clip_nsynth; i++) {
+        if (g_clip_synth[i].loc == loc && g_clip_synth[i].plane_mask == plane_mask) {
+            VkShaderModule had = g_clip_synth[i].mod;
+            pthread_mutex_unlock(&g_mu);
+            if (mod && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL);
+            return had;
+        }
+    }
+    if (g_clip_nsynth == g_clip_synthcap) {
+        size_t nc = g_clip_synthcap ? 2 * g_clip_synthcap : 16;
+        clip_synth_ent *n = realloc(g_clip_synth, nc * sizeof *n);
+        if (n) { g_clip_synth = n; g_clip_synthcap = nc; }
+    }
+    if (g_clip_nsynth < g_clip_synthcap) {
+        g_clip_synth[g_clip_nsynth++] = (clip_synth_ent){loc, plane_mask, mod, (uint8_t)(mod == VK_NULL_HANDLE)};
+    }
+    pthread_mutex_unlock(&g_mu);
+    return mod;
+}
+
+void vka_shader_clip_pso_record(int ok, uint64_t compile_ns, uint64_t vs_key, uint64_t fs_key) {
+    atomic_fetch_add_explicit(&g_clip_st.pso_ns_total, compile_ns, memory_order_relaxed);
+    uint64_t mx = atomic_load_explicit(&g_clip_st.pso_ns_max, memory_order_relaxed);
+    while (compile_ns > mx && !atomic_compare_exchange_weak(&g_clip_st.pso_ns_max, &mx, compile_ns)) {}
+    uint64_t cnt = atomic_fetch_add_explicit(ok ? &g_clip_st.pso_ok : &g_clip_st.pso_fail, 1, memory_order_relaxed) + 1;
+    if (!ok) {
+        if (cnt <= 16) VRED("[clip-emu] pso compile failed vs=%016llx fs=%016llx (%.2f ms, total_fail=%llu)",
+                            (unsigned long long)vs_key, (unsigned long long)fs_key, compile_ns / 1e6, (unsigned long long)cnt);
+    } else if (cnt <= 8 || !(cnt & (cnt - 1))) {
+        VLOG("[clip-emu] pso ok=%llu fail=%llu refused=%llu vs_low=%llu fs_syn=%llu fs_pat=%llu hit=%llu miss=%llu last=%016llx/%016llx (%.2f ms, avg=%.2f ms, max=%.2f ms)",
+             (unsigned long long)cnt, (unsigned long long)atomic_load_explicit(&g_clip_st.pso_fail, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.pso_refused, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.vs_lowered, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.fs_synth, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.fs_patched, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.cache_hit, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.cache_miss, memory_order_relaxed),
+             (unsigned long long)vs_key, (unsigned long long)fs_key,
+             compile_ns / 1e6,
+             (atomic_load_explicit(&g_clip_st.pso_ns_total, memory_order_relaxed) / 1e6) / (double)cnt,
+             atomic_load_explicit(&g_clip_st.pso_ns_max, memory_order_relaxed) / 1e6);
+    }
+}
+
+void vka_shader_clip_refusal(uint64_t vs_key, uint64_t fs_key, const char *reason) {
+    uint64_t cnt = atomic_fetch_add_explicit(&g_clip_st.pso_refused, 1, memory_order_relaxed) + 1;
+    if (cnt <= 32 || !(cnt & (cnt - 1))) {
+        VRED("[clip-emu] refused vs=%016llx fs=%016llx reason=%s (total_refused=%llu)",
+             (unsigned long long)vs_key, (unsigned long long)fs_key, reason ? reason : "unknown", (unsigned long long)cnt);
+    }
+}
+
+void vka_shader_clip_stats(char *b, size_t n) {
+    if (!b || !n) return;
+    uint64_t insp = atomic_load_explicit(&g_clip_st.inspected, memory_order_relaxed);
+    uint64_t ok = atomic_load_explicit(&g_clip_st.pso_ok, memory_order_relaxed);
+    uint64_t ref = atomic_load_explicit(&g_clip_st.pso_refused, memory_order_relaxed);
+    if (!V.clip_emu && !insp && !ok && !ref) { b[0] = 0; return; }
+    uint64_t fail = atomic_load_explicit(&g_clip_st.pso_fail, memory_order_relaxed);
+    uint64_t tot_pso = ok + fail;
+    snprintf(b, n, "clip-emu: native=%d active=%d insp=%llu (sup=%llu unsup=%llu err=%llu) mod(vs=%llu syn=%llu fs=%llu fail=%llu) cache(hit=%llu miss=%llu) pso(ok=%llu fail=%llu ref=%llu avg=%.2fms max=%.2fms)",
+             V.clip_dist, V.clip_emu,
+             (unsigned long long)insp,
+             (unsigned long long)atomic_load_explicit(&g_clip_st.clip_supported, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.clip_unsupported, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.clip_err, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.vs_lowered, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.fs_synth, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.fs_patched, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.mod_fail, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.cache_hit, memory_order_relaxed),
+             (unsigned long long)atomic_load_explicit(&g_clip_st.cache_miss, memory_order_relaxed),
+             (unsigned long long)ok, (unsigned long long)fail, (unsigned long long)ref,
+             tot_pso ? (atomic_load_explicit(&g_clip_st.pso_ns_total, memory_order_relaxed) / 1e6) / (double)tot_pso : 0.0,
+             atomic_load_explicit(&g_clip_st.pso_ns_max, memory_order_relaxed) / 1e6);
+}

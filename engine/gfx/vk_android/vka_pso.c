@@ -5,6 +5,7 @@
 // primitive restart, blend constants. Pipelines and set layouts live as long as the process; the VkPipelineCache goes to the app's files (DM_TEMP, the game's own temp folder)
 // so the next start builds from it. Layouts follow dmsh_abi_vk.h: set 0 the per-draw records of every stage (push descriptors when they fit), set 1 the pools (vka_tex_desc.c)
 #include "vka.h"
+#include "vka_spvpatch.h"
 #include "vk_android.h"   // startup pipeline prewarm
 #include "../../peanuts/peanuts_swhot.h"   // Smoother next start (learning on): the pipelines a game's runs used (sw_*)
 #include "../../peanuts/peanuts_swtf.h"   // and the transform feedback capture pipelines they made (sw_tf_*)
@@ -476,6 +477,7 @@ typedef struct {
     VkFormat cf[8]; VkPipelineRenderingCreateInfo ri; VkGraphicsPipelineCreateInfo ci; int tess, mesh;   // mesh: a task / mesh pipeline (pstate_fill)
     VkDescriptorSetLayout set0;   // the layout's set 0 (the library probe's independent-sets layout)
     vka_shader *sh[VKA_NSTAGE];
+    uint8_t clip_emu_active;      // IC-G19: pipeline uses lowered ClipDistance VS + synth/prologue FS
 } pstate;
 
 // A VkFormat's class for colour outputs: 1 UINT, 2 SINT, 0 the rest (float, normalized, scaled)
@@ -505,6 +507,9 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
     P->gl_true = VK_TRUE; P->me = (VkSpecializationMapEntry){DMSH_VK_SPEC_GL_DEPTH, 0, sizeof(VkBool32)}; P->spec = (VkSpecializationInfo){1, &P->me, sizeof P->gl_true, &P->gl_true};
     P->afunc = k->alpha_func; P->ae = (VkSpecializationMapEntry){DMSH_VK_SPEC_ALPHA_FUNC, 0, sizeof(uint32_t)};   // the alpha test's function on an F_ALPHA_TEST pixel shader
     P->aspec = (VkSpecializationInfo){1, &P->ae, sizeof P->afunc, &P->afunc};
+    int vs_ss = -1, fs_ss = -1, fs_var_eff = DMSH_VK_MOD_BASE;
+    uint32_t fs_fu_eff = 0, fs_fsm_eff = 0;
+    uint64_t vs_tex_u = 0, vs_tex_s = 0, fs_tex_u = 0, fs_tex_s = 0;
     for (int i = 0; i < nord; i++) {
         vka_shader *s = sh[order[i]]; if (!s) continue;
         int fs = order[i] == 1, gl = k->gl_depth && order[i] == last_pre && (s->e->flags & DMSH_VK_F_GL_DEPTH);
@@ -531,18 +536,86 @@ static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_la
             vka_texmod_key tk = {fs ? (k->fs_variant == VKA_FS_RETYPE ? DMSH_VK_MOD_BASE : k->fs_variant) : DMSH_VK_MOD_BASE, order[i] == 0 ? k->vin_u : 0, order[i] == 0 ? k->vin_s : 0,
                                  fu, fsm, frz ? gl : -1, k->tex_u[rg], k->tex_s[rg]};
             VkShaderModule t = order[i] == 2 && k->gs_fx ? VK_NULL_HANDLE : vka_shader_tex_module(s, &tk);
-            if (t) mod = t;
+            if (t) { mod = t; if (order[i] == 0) { vs_tex_u = k->tex_u[rg]; vs_tex_s = k->tex_s[rg]; } else if (fs) { fs_tex_u = k->tex_u[rg]; fs_tex_s = k->tex_s[rg]; } }
             else VRED_ONCE("%016llx: a stage module with its textures retyped was not made: its integer texture views are read as floats", (unsigned long long)s->key);
         }
         // A pixel module that reports its pool reads was given early depth tests where they give the late ones' result; alpha to coverage, or its alpha test on, takes the
         // twin without them (vka_shader.c "Texture pool reads")
-        if (fs) mod = vka_shader_pfb_pick(mod, k->a2c, k->alpha_func);
+        if (fs) { mod = vka_shader_pfb_pick(mod, k->a2c, k->alpha_func); fs_var_eff = (k->fs_variant == VKA_FS_RETYPE) ? DMSH_VK_MOD_BASE : variant; fs_fu_eff = fu; fs_fsm_eff = fsm; }
         uint32_t n = P->ns++;
+        if (order[i] == 0) vs_ss = (int)n; else if (fs) fs_ss = (int)n;
         P->ss[n] = (VkPipelineShaderStageCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = (VkShaderStageFlagBits)stage_bit(s->e->stage), .module = mod, .pName = "main",
                                                     .pSpecializationInfo = frz ? NULL : gl ? &P->spec : fs && P->afunc && (s->e->flags & DMSH_VK_F_ALPHA_TEST) ? &P->aspec : NULL};
         uint32_t pin = (s->e->flags & DMSH_VK_F_SUBGROUP) ? vka_shader_sg_pin(s->e->stage) : 0;   // subgroup shaders of a stage whose size the device varies: pinned to the library's (vka_shader_sg_pin)
         if (pin) { P->rsg[n] = (VkPipelineShaderStageRequiredSubgroupSizeCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_REQUIRED_SUBGROUP_SIZE_CREATE_INFO, .requiredSubgroupSize = pin};
                    P->ss[n].pNext = &P->rsg[n]; }
+    }
+    // IC-G19: capability-gated BuiltIn ClipDistance lowering (!V.clip_dist && DM_VK_MALI_CLIP_EMU=1)
+    if (V.clip_emu) {
+        if (mesh && sh[7]) {
+            vka_spv_clip_info mi;
+            int mst = vka_shader_clip_inspect(sh[7], &mi);
+            if (mst != VKA_SPV_CLIP_NONE) {
+                vka_shader_clip_refusal(sh[7]->key, sh[1] ? sh[1]->key : 0, mst == VKA_SPV_CLIP_ERROR ? "mesh_inspect_error" : "mesh_stage_clip");
+                return 0;
+            }
+        } else if (!mesh && sh[0] && vs_ss >= 0) {
+            vka_spv_clip_info vsi;
+            int vst = vka_shader_clip_inspect(sh[0], &vsi);
+            if (vst == VKA_SPV_CLIP_ERROR || vst == VKA_SPV_CLIP_UNSUPPORTED) {
+                vka_shader_clip_refusal(sh[0]->key, sh[1] ? sh[1]->key : 0, vsi.reason[0] ? vsi.reason : (vst == VKA_SPV_CLIP_ERROR ? "vs_inspect_error" : "vs_clip_unsupported"));
+                return 0;
+            }
+            if (vst == VKA_SPV_CLIP_SUPPORTED) {
+                uint64_t vkey = sh[0]->key, fkey = sh[1] ? sh[1]->key : 0;
+                if (sh[2] || sh[3] || sh[4]) { vka_shader_clip_refusal(vkey, fkey, "intermediate_stage_gs_tcs_tes"); return 0; }
+                if (k->samples > 1) { vka_shader_clip_refusal(vkey, fkey, "msaa_gt_1"); return 0; }
+                if (sh[0]->inst_bind || sh[0]->memu || (vka_shader_is_variant(sh[0]) && !vka_tf_is_variant(sh[0]))) {
+                    vka_shader_clip_refusal(vkey, fkey, "unsupported_vs_variant"); return 0;
+                }
+                vka_spv_clip_info fsi; memset(&fsi, 0, sizeof fsi);
+                if (sh[1]) {
+                    if (fs_ss < 0 || sh[1]->inst_bind || sh[1]->memu || (vka_shader_is_variant(sh[1]) && !vka_tf_is_variant(sh[1]))) {
+                        vka_shader_clip_refusal(vkey, fkey, "unsupported_fs_variant"); return 0;
+                    }
+                    int fst = vka_shader_clip_inspect(sh[1], &fsi);
+                    if (fst != VKA_SPV_CLIP_NONE) { vka_shader_clip_refusal(vkey, fkey, fsi.reason[0] ? fsi.reason : "fs_clip_or_error"); return 0; }
+                    if (fsi.has_early_z) { vka_shader_clip_refusal(vkey, fkey, "fs_early_fragment_tests"); return 0; }
+                    if (fsi.has_interlock) { vka_shader_clip_refusal(vkey, fkey, "fs_interlock"); return 0; }
+                    if (fsi.has_control_barrier) { vka_shader_clip_refusal(vkey, fkey, "fs_control_barrier"); return 0; }
+                    if (fsi.has_unsupported_iface) { vka_shader_clip_refusal(vkey, fkey, "fs_unsupported_iface"); return 0; }
+                }
+                uint32_t max_vo = V.props.limits.maxVertexOutputComponents / 4u;
+                uint32_t max_fi = V.props.limits.maxFragmentInputComponents / 4u;
+                uint32_t max_locs = max_vo < max_fi ? max_vo : max_fi;
+                int clip_loc = vka_spv_clip_alloc_loc(&vsi, sh[1] ? &fsi : NULL, max_locs);
+                if (clip_loc < 0) { vka_shader_clip_refusal(vkey, fkey, "no_free_varying_location"); return 0; }
+                char cerr[256] = "";
+                vka_clipmod_key vck = {.variant = DMSH_VK_MOD_BASE, .vin_u = k->vin_u, .vin_s = k->vin_s,
+                                       .tex_u = vs_tex_u, .tex_s = vs_tex_s,
+                                       .loc = (uint32_t)clip_loc, .plane_mask = vsi.clip_active_mask, .is_fs = 0};
+                VkShaderModule lvs = vka_shader_clip_module(sh[0], &vck, cerr, sizeof cerr);
+                if (!lvs) { vka_shader_clip_refusal(vkey, fkey, cerr[0] ? cerr : "vs_lower_failed"); return 0; }
+                if (!sh[1]) {
+                    if (P->ns >= 5) { vka_shader_clip_refusal(vkey, fkey, "stage_array_full"); return 0; }
+                    VkShaderModule sfs = vka_shader_clip_synth_fs((uint32_t)clip_loc, vsi.clip_active_mask, cerr, sizeof cerr);
+                    if (!sfs) { vka_shader_clip_refusal(vkey, fkey, cerr[0] ? cerr : "fs_synth_failed"); return 0; }
+                    P->ss[vs_ss].module = lvs;
+                    uint32_t n = P->ns++;
+                    P->ss[n] = (VkPipelineShaderStageCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
+                                                                 .stage = VK_SHADER_STAGE_FRAGMENT_BIT, .module = sfs, .pName = "main"};
+                } else {
+                    vka_clipmod_key fck = {.variant = fs_var_eff, .fout_u = fs_fu_eff, .fout_s = fs_fsm_eff,
+                                           .tex_u = fs_tex_u, .tex_s = fs_tex_s,
+                                           .loc = (uint32_t)clip_loc, .plane_mask = vsi.clip_active_mask, .is_fs = 1};
+                    VkShaderModule lfs = vka_shader_clip_module(sh[1], &fck, cerr, sizeof cerr);
+                    if (!lfs) { vka_shader_clip_refusal(vkey, fkey, cerr[0] ? cerr : "fs_inject_failed"); return 0; }
+                    P->ss[vs_ss].module = lvs;
+                    P->ss[fs_ss].module = lfs;
+                }
+                P->clip_emu_active = 1;
+            }
+        }
     }
     uint32_t nvb = 0, nva = 0, nvd = 0;
     if (k->vin_static) {
@@ -703,6 +776,7 @@ static VkPipeline full_pipeline(pstate *P, vka_shader *const sh[VKA_NSTAGE], con
     build_end(bslot);
     P->ci.pNext = fbi.pNext;
     uint64_t dns = now_ns() - t0; double ms_ = dns / 1e6;
+    if (P->clip_emu_active) vka_shader_clip_pso_record(r == VK_SUCCESS, dns, pre0 ? pre0->key : 0, sh[1] ? sh[1]->key : 0);
     pthread_mutex_lock(&g_mu);
     if (r) { p = VK_NULL_HANDLE; g_nfail++; } else { g_ngfx++; g_made++; if (!how) g_frame_made++; }
     g_create_ms += ms_; if (!how) g_create_ns += dns;   // made in the background or by prewarm: not the frame's time

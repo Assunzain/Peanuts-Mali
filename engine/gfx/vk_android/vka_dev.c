@@ -361,6 +361,7 @@ static int init_once(void) {
     VkPhysicalDeviceVulkan11Features f11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, .pNext = &f12};
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
+    const VkBool32 clip_supported = f2.features.shaderClipDistance;
     f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
     frob.robustBufferAccess2 = VK_FALSE; frob.robustImageAccess2 = VK_FALSE;   // only nullDescriptor: unbound slots read a null descriptor
@@ -448,6 +449,15 @@ static int init_once(void) {
       V.gpl = want && x_gpl && fgpl.graphicsPipelineLibrary && pgpl.graphicsPipelineLibraryFastLinking;
       VLOG("graphics pipeline libraries: %s", V.gpl ? "on (a pipeline the cache lacks is linked from stage libraries, the optimized one is made in the background; DM_VK_GPL=0 off)"
            : !x_gpl ? "not on this device" : !fgpl.graphicsPipelineLibrary ? "extension without the feature" : !pgpl.graphicsPipelineLibraryFastLinking ? "no fast linking" : "off (DM_VK_GPL=0)"); }
+    V.clip_dist = (clip_supported && f2.features.shaderClipDistance && V.props.limits.maxClipDistances > 0) ? 1 : 0;
+    {
+        const char *ce = getenv("DM_VK_MALI_CLIP_EMU");
+        int want = (ce && *ce) ? (atoi(ce) > 0 || !strcmp(ce, "true")) : 0;
+        V.clip_emu = (!V.clip_dist && want) ? 1 : 0;
+        VLOG("[clip-emu] native_clip=%d (adv=%u en=%u max=%u) env=%d effective=%d (DM_VK_MALI_CLIP_EMU=0/1, restart)",
+             V.clip_dist, (unsigned)clip_supported, (unsigned)f2.features.shaderClipDistance,
+             (unsigned)V.props.limits.maxClipDistances, want, V.clip_emu);
+    }
     V.placed_align = pmp.minPlacedMemoryMapAlignment ? pmp.minPlacedMemoryMapAlignment : 4096; V.max_alloc = pm3.maxMemoryAllocationSize;
     V.max_push = V.push_desc ? ppd.maxPushDescriptors : 0;
     if (V.mesh && !vk.vkCmdDrawMeshTasksEXT) V.mesh = V.task = 0;

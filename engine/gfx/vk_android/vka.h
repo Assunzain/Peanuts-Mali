@@ -141,6 +141,8 @@ typedef struct {
     int memu; uint32_t cs_groups;
     int comp_ctl;                                   // VK_EXT_image_compression_control is on: an image with a raw-bits view is made uncompressed (vka_tex.c img_create)
     int astc_mode;                                  // VK_EXT_astc_decode_mode is on (DM_VK_ASTC_UNORM8=1): linear ASTC views decode to UNORM8 (vka_astcmode.h)
+    int clip_dist;                                  // IC-G19: physical+logical shaderClipDistance enabled && maxClipDistances > 0
+    int clip_emu;                                   // IC-G19: immutable per-device ClipDistance emulation policy (1 only when !clip_dist && DM_VK_MALI_CLIP_EMU=1)
     int fb_loop;                                    // VK_EXT_attachment_feedback_loop_layout + _dynamic_state are on (DM_VK_FB_LOOP=0 leaves them off): a draw sampling its own attachment says so (vka_draw.c)
     int gl_ahb;                                     // VK_ANDROID_external_memory_android_hardware_buffer is on: a game that imports EGL shares GL textures with NVN (vka_gl.c)
     int cond_render;                                // VK_EXT_conditional_rendering is on (only with DM_VK_RC_GPU=1, restart): the GPU decides render conditions on memory (vka_exec.c, vka_rcgpu.h)
@@ -613,6 +615,10 @@ typedef struct vka_shader {
     vkid_tab idecl;                     // its set 0 shader images that declare a format (vka_imgdecl.h): viewed in that format (vka_draw.c)
     uint8_t idecl_views;                // its idecl formats are also the views of those images (DM_VK_IMG_DECL); without, idecl only tells img_retype what each access is
     uint8_t rs_fetch;                   // it reads the support buffer's render_scale[1 + i] (a fetch by pixel or a size query of a 2D texture: vka_resscale.h vkrs_spv_scan), read only while DM_RES_SCALE is on
+    struct vka_clipmod *clip;           // IC-G19: ClipDistance-lowered VS / prologue-discard FS derived modules
+    _Atomic uint8_t clip_insp;          // IC-G19: 0 = uninspected, 1 = inspected (cached)
+    int8_t clip_status;                 // IC-G19: cached vka_spv_clip_status
+    void *clip_info;                    // IC-G19: cached vka_spv_clip_info*
 } vka_shader;
 // An instanced variant's key (vka_draw.c's instanced runs): its base shader's key XOR this. It is no key of the shader library, and the variant depends on the uniform
 // binding it was made for, which a pipeline key does not record: the prewarm list records the base key and the binding instead (pwrec.inst)
@@ -646,6 +652,20 @@ int vka_shader_memu_key(uint64_t key);      // key is no library entry but a tas
 uint32_t *vka_shader_memu_words(vka_shader *s, size_t *nb, char *err, size_t errn);   // a task / mesh shader's words for its compute form (vka_memu.c), malloc'd
 vka_shader *vka_shader_by_key(uint64_t key);   // the game library's shader of key (the library loaded first if needed); NULL = not there or refused
 VkShaderModule vka_shader_module(vka_shader *s, int variant);
+// IC-G19: capability-gated ClipDistance emulation cache & diagnostics (vka_shader.c)
+typedef struct {
+    int variant;
+    uint32_t vin_u, vin_s, fout_u, fout_s;
+    uint64_t tex_u, tex_s;
+    uint32_t loc, plane_mask;
+    uint8_t is_fs;
+} vka_clipmod_key;
+int vka_shader_clip_inspect(vka_shader *s, void *out_info);
+VkShaderModule vka_shader_clip_module(vka_shader *s, const vka_clipmod_key *k, char *err, size_t errn);
+VkShaderModule vka_shader_clip_synth_fs(uint32_t loc, uint32_t plane_mask, char *err, size_t errn);
+void vka_shader_clip_pso_record(int ok, uint64_t compile_ns, uint64_t vs_key, uint64_t fs_key);
+void vka_shader_clip_refusal(uint64_t vs_key, uint64_t fs_key, const char *reason);
+void vka_shader_clip_stats(char *b, size_t n);
 int vka_shader_centroid_loc(uint64_t key);   // the profile's centroid_input location of this pixel shader, -1 for none
 vka_shader *vka_shader_remap(vka_shader *s, uint64_t map);   // a pixel shader with its inputs moved / made constant for another mesh module (vka_spv_input_remap), NULL = refused
 void vka_shader_pfb_hook(void);               // vka_dev.c, once the device's functions are loaded: modules made from then on report their pool reads (vka_tex_pfb_flags)
