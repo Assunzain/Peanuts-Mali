@@ -18,6 +18,7 @@
 #include "vka_skipwarn.h"
 #include "vka_warmnote.h"
 #include "vka_rcgpu.h"   // DM_VK_RC_GPU
+#include "vka_bc_dec.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1272,6 +1273,48 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     if (V.mali_staging && span) {
         if (to_tex) { if (!vka_tex_gw_since(c->src, span, 0)) vka_mali_sync_ro(c->src, span); }
         else vka_mali_sync_invalidate_range(c->src, span);
+    }
+    if (to_tex && V.bc_decode && vka_bc_is_bcn(im->d.format)) {
+        uint32_t dst_bpp = (uint32_t)vka_bc_dst_bpp(im->d.format);
+        if (dst_bpp) {
+            uint8_t *bc_src = malloc(span);
+            if (!bc_src) return;
+            if (!vka_cpu_read(c->src, bc_src, span)) {
+                VkBuffer _b; VkDeviceSize _o;
+                uint64_t safe = vka_addr_run(c->src, span, &_b, &_o);
+                if (safe > 0) memcpy(bc_src, (const void *)(uintptr_t)c->src, (size_t)safe);
+                if (safe < span) memset(bc_src + safe, 0, span - (size_t)safe);
+            }
+            size_t grid_w = (size_t)((c->r.width + f->bw - 1) / f->bw);
+            size_t packed_pitch = grid_w * f->bpb;
+            size_t packed_slice = packed_pitch * rows;
+            size_t slice_dec = (size_t)c->r.width * (size_t)c->r.height * dst_bpp;
+            size_t dec_span = slice_dec * (size_t)nz;
+            vka_span s_dec = {0};
+            if (!vka_scratch(dec_span, 16, &s_dec)) { free(bc_src); return; }
+            uint8_t *tmp_slice = (row != packed_pitch) ? malloc(packed_slice) : NULL;
+            for (int z = 0; z < nz; z++) {
+                const uint8_t *slice_src = bc_src + (size_t)z * img;
+                if (tmp_slice) {
+                    for (size_t y = 0; y < rows; y++) memcpy(tmp_slice + y * packed_pitch, slice_src + y * row, packed_pitch);
+                    slice_src = tmp_slice;
+                }
+                vka_bc_decode(im->d.format, slice_src, s_dec.ptr + (size_t)z * slice_dec, (uint32_t)c->r.width, (uint32_t)c->r.height);
+            }
+            free(tmp_slice);
+            free(bc_src);
+            VkBufferImageCopy rg_dec[64]; int nd = 0;
+            for (int z = 0; z < (is3d ? 1 : nz) && nd < 64; z++)
+                rg_dec[nd++] = (VkBufferImageCopy){s_dec.off + (is3d ? 0 : (VkDeviceSize)z * slice_dec), 0, 0,
+                    {asp, lv, is3d ? 0 : l0 + (uint32_t)c->r.zoffset + (uint32_t)z, 1},
+                    {c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0},
+                    {(uint32_t)c->r.width, (uint32_t)c->r.height, is3d ? (uint32_t)nz : 1}};
+            vk.vkCmdCopyBufferToImage(g_cb, s_dec.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, (uint32_t)nd, rg_dec);
+            vka_img_written(im);
+            g_stat_ops++;
+            vka_barrier(g_cb);
+            return;
+        }
     }
     vka_span s = {0}; VkDeviceSize al = asp == VK_IMAGE_ASPECT_COLOR_BIT ? (f->bpb % 4 == 0 ? f->bpb : f->bpb % 2 == 0 ? 2 * f->bpb : 4 * f->bpb) : 4;   // a whole block and a multiple of 4
     int bounce = o % al != 0 || (img % row) != 0;   // Vulkan wants block-aligned offsets and layers a whole number of rows apart
