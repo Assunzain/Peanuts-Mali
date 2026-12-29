@@ -1428,10 +1428,12 @@ static mali_auth_range *g_mali_auth;
 static size_t g_mali_auth_n, g_mali_auth_cap;
 static _Atomic int g_mali_auth_oom;
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
-    if (!V.mali_staging || !size) return;
+    if (!V.mali_staging || !size || size > UINT64_MAX - addr) return;
+    /* Guest bytes become authoritative only after every shadow segment has
+     * accepted the upload. A partial failure must retain GPU ownership. */
+    if (!mali_sync_dir(addr, size, 1)) return;
     vka_mali_auth_clear_range(addr, size);
     vka_mali_sync_invalidate_range(addr, size);
-    mali_sync_dir(addr, size, 1);
 }
 static int mali_auth_span_push(mali_auth_range **out, size_t *n, size_t *cap, uint64_t lo, uint64_t hi) {
     if (hi <= lo) return 0;
