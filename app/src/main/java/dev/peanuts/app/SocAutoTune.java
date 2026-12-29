@@ -274,6 +274,19 @@ public final class SocAutoTune {
         return "Optimal profile applied (" + p.chip.displayChip() + "): " + p.summary;
     }
 
+    static String cardTitle() {
+        return "Detected Auto-Profile";
+    }
+
+    static String cardBody(Context c, String titleId) {
+        if (!Prefs.autoTune(c)) return null;
+        Preset p = forGame(c, titleId);
+        if (p.envLines.isEmpty()) return null;
+        return "Chip: " + p.chip.displayChip() + " (" + p.chip.tier.label() + ")\n"
+                + p.summary + "\n"
+                + "Your manual settings and env.txt always take priority.";
+    }
+
     static String settingsSummary(Context c) {
         ChipInfo chip = detect(c);
         if (!Prefs.autoTune(c)) return "Off \u00b7 using manual settings (" + chip.displayChip() + ")";

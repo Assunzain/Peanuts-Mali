@@ -171,6 +171,17 @@ final class GameSettings {
             };
         }
 
+        if (perf && Prefs.autoTune(a)) {
+            String autoBody = SocAutoTune.cardBody(a, id);
+            if (autoBody != null) {
+                LinearLayout acard = Ui.add(content, Ui.card(a), 12);
+                acard.setPadding(Ui.dp(a, 14), Ui.dp(a, 12), Ui.dp(a, 14), Ui.dp(a, 12));
+                acard.addView(Ui.text(a, SocAutoTune.cardTitle(), 15, R.color.pn_text, 700));
+                TextView body = Ui.add(acard, Ui.body(a, autoBody), 6);
+                body.setTextSize(13.5f);
+            }
+        }
+
         Section picture = new Section(a, "picture", "🖼️", "Picture"), speed = new Section(a, "speed", "⏱️", "Speed"),
                 options = new Section(a, "options", "🌿", "Game options"), controls = new Section(a, "controls", "🕹️", "Controls"),
                 advanced = new Section(a, "advanced", "🧪", "Advanced");
