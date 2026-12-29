@@ -447,7 +447,9 @@ DM_VK_MALI_DIRTY_OPT	developer	Graphics			text			both
 DM_VK_MALI_FAULTS	developer	Diagnostics			text			both						
 DM_VK_MALI_KEEP_RTVIEW	developer	Graphics			text			both						
 DM_VK_MALI_NO_AFBC	developer	Graphics			text			both						
+DM_VK_MALI_ROBUST_ACCESS	developer	Graphics			text			both						
 DM_VK_MALI_TBUF_ATOMIC_SSBO	developer	Graphics			text			both						
+DM_VK_MALI_TRIM_CULL	developer	Graphics			text			both						
 DM_VK_MALI_VIN_STAMP_GUARD	developer	Graphics			text			both						
 DM_VK_MAPS	developer	Graphics			text			both						
 DM_VK_MAPS_BUDGET	developer	Graphics			text			both						
