@@ -110,11 +110,13 @@ static int gw_sync_span_cmp(const void *a, const void *b) {
 }
 // Bring CPU-owned bytes into the shadow buffer without overwriting earlier GPU writes
 // recorded in this command stream. The GPU queue order will apply those writes first.
-void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
-    if (!size || size > UINT64_MAX - addr) return;
+int vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
+    if (!size) return 1;
+    if (size > UINT64_MAX - addr) return 0;
+    if (!V.mali_staging) return 1;
     uint64_t end = addr + size, done = vka_done();
     gw_sync_span *spans = malloc(16 * sizeof *spans); size_t n = 0, cap = spans ? 16 : 0; int oom = !spans;
-    if (oom) return;
+    if (oom) return 0;
     pthread_mutex_lock(&g_tmu);
     for (int i = 0; i < g_ngw; i++) {
         const gw_t *w = &g_gw[i];
@@ -130,15 +132,25 @@ void vka_tex_gw_sync_cpu_to_gpu(uint64_t addr, uint64_t size, int read_only) {
         spans[n++] = (gw_sync_span){lo, hi};
     }
     pthread_mutex_unlock(&g_tmu);
-    if (oom) { free(spans); return; }
+    if (oom) { free(spans); return 0; }
     if (n > 1) qsort(spans, n, sizeof *spans, gw_sync_span_cmp);
-    uint64_t cur = addr;
+    uint64_t cur = addr; int ok = 1;
     for (size_t i = 0; i < n && cur < end; i++) {
-        if (spans[i].lo > cur) { if (read_only) vka_mali_sync_ro(cur, spans[i].lo - cur); else vka_mali_sync_to_gpu_preserve_auth(cur, spans[i].lo - cur); }
+        if (spans[i].lo > cur) {
+            uint64_t len = spans[i].lo - cur;
+            if (!(read_only ? vka_mali_sync_ro(cur, len) : vka_mali_sync_to_gpu_preserve_auth(cur, len))) { ok = 0; break; }
+        }
         if (spans[i].hi > cur) cur = spans[i].hi;
     }
-    if (cur < end) { if (read_only) vka_mali_sync_ro(cur, end - cur); else vka_mali_sync_to_gpu_preserve_auth(cur, end - cur); }
+    if (ok && cur < end) ok = read_only ? vka_mali_sync_ro(cur, end - cur) : vka_mali_sync_to_gpu_preserve_auth(cur, end - cur);
     free(spans);
+    if (!ok) {
+        static _Atomic unsigned failures;
+        if (atomic_fetch_add_explicit(&failures, 1, memory_order_relaxed) < 32)
+            VRED("Mali guest-to-shadow sync failed for GPU read at %#llx+%llu (read_only=%d); dependent GPU work must be skipped",
+                 (unsigned long long)addr, (unsigned long long)size, read_only);
+    }
+    return ok;
 }
 void vka_tex_gw_copy(uint64_t src, uint64_t dst, uint64_t n) { gw_add(GW_COPY, dst, n, src, 0, NULL); }
 void vka_tex_gw_fill(uint64_t dst, uint64_t n, uint32_t value) { gw_add(GW_FILL, dst, n, 0, value, NULL); }
