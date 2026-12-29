@@ -362,6 +362,7 @@ static int init_once(void) {
     VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11};
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
     const VkBool32 clip_supported = f2.features.shaderClipDistance;
+    const VkBool32 bc_supported = f2.features.textureCompressionBC;
     f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
     frob.robustBufferAccess2 = VK_FALSE; frob.robustImageAccess2 = VK_FALSE;   // only nullDescriptor: unbound slots read a null descriptor
@@ -505,8 +506,10 @@ static int init_once(void) {
                             .prof_one_lane = DM_GAME_NSUBGROUP_ONE_LANE, .prof_prepass_cut = DM_GAME_NMESH_PREPASS_CUT,
                             .prof_push_desc_off = DM_GAME_PUSH_DESC_QCOM_OLD_OFF}, pdr.driverName);   // push_desc_qcom_old
     desc_lock_install(pdr.driverName);   // DM_VK_DESC_LOCK, before the encoder takes the push entry
-    VLOG("Mali workarounds: keep render-target views %d (DM_VK_MALI_KEEP_RTVIEW, Arm erratum 3786926), no AFBC on 10-bit / mixed-layout targets %d (DM_VK_MALI_NO_AFBC%s), thermal guard %d (DM_VK_THERMAL_BG, 0 off), ASTC UNORM8 %d (DM_VK_ASTC_UNORM8)",
-         vka_mali_keep_rtview(), vka_mali_no_afbc(), V.comp_ctl ? "" : ", VK_EXT_image_compression_control unavailable", vka_thermal_bg(), V.astc_mode);
+    { const char *be = getenv("DM_VK_MALI_BC_DECODE");
+      V.bc_decode = (be && *be) ? (atoi(be) != 0) : !bc_supported; }
+    VLOG("Mali workarounds: keep render-target views %d (DM_VK_MALI_KEEP_RTVIEW, Arm erratum 3786926), no AFBC on 10-bit / mixed-layout targets %d (DM_VK_MALI_NO_AFBC%s), thermal guard %d (DM_VK_THERMAL_BG, 0 off), ASTC UNORM8 %d (DM_VK_ASTC_UNORM8), BC CPU decode %d (hw=%u, DM_VK_MALI_BC_DECODE)",
+         vka_mali_keep_rtview(), vka_mali_no_afbc(), V.comp_ctl ? "" : ", VK_EXT_image_compression_control unavailable", vka_thermal_bg(), V.astc_mode, V.bc_decode, (unsigned)bc_supported);
     vka_enc_install();
     vka_gbar_install();   // on top of the encoder: sees every work command the replay records (vka_gbar.c)
     const VkPhysicalDeviceLimits *lim = &V.props.limits;

@@ -1,5 +1,6 @@
 // NVN texture formats as Vulkan formats, their feature cache and the learned view formats (the texture cache's: vka_tex.c)
 #include "vka_tex_int.h"
+#include "vka_bc_dec.h"
 
 // ---------- Formats ----------
 typedef struct { VkFormat vk; uint8_t kind, srgb; } fmt_ent;
@@ -74,6 +75,11 @@ int vka_fmt_of(int nf, vka_fmt *o) {
 }
 static int fmt_of_slow(int nf, vka_fmt *o) {
     fmt_ent e = fmt_ent_of(nf); int bw, bh, bpb = nvn_fmt_bpb(nf, &bw, &bh);
+    if (V.bc_decode && vka_bc_is_bcn(nf)) {
+        if (nf == 0x4F || nf == 0x50) e = (fmt_ent){VK_FORMAT_R16G16B16A16_SFLOAT, 0, 0};
+        else if (nf == 0x4A || nf == 0x4C) e = (fmt_ent){VK_FORMAT_R8G8B8A8_SNORM, 0, 0};
+        else e = (fmt_ent){VK_FORMAT_R8G8B8A8_UNORM, 0, (uint8_t)vka_bc_is_srgb(nf)};
+    }
     if (e.vk == VK_FORMAT_D24_UNORM_S8_UINT && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT_S8_UINT;
     if (e.vk == VK_FORMAT_X8_D24_UNORM_PACK32 && !(feats(e.vk) & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) e.vk = VK_FORMAT_D32_SFLOAT;
     if (e.vk == VK_FORMAT_UNDEFINED || !bpb || !(feats(e.vk) & (VK_FORMAT_FEATURE_TRANSFER_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT))) {

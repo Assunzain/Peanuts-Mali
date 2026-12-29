@@ -141,6 +141,7 @@ typedef struct {
     int memu; uint32_t cs_groups;
     int comp_ctl;                                   // VK_EXT_image_compression_control is on: an image with a raw-bits view is made uncompressed (vka_tex.c img_create)
     int astc_mode;                                  // VK_EXT_astc_decode_mode is on (DM_VK_ASTC_UNORM8=1): linear ASTC views decode to UNORM8 (vka_astcmode.h)
+    int bc_decode;                                  // CPU BCn texture decode fallback (1 when !textureCompressionBC or DM_VK_MALI_BC_DECODE=1)
     int clip_dist;                                  // IC-G19: physical+logical shaderClipDistance enabled && maxClipDistances > 0
     int clip_emu;                                   // IC-G19: immutable per-device ClipDistance emulation policy (1 only when !clip_dist && DM_VK_MALI_CLIP_EMU=1)
     int fb_loop;                                    // VK_EXT_attachment_feedback_loop_layout + _dynamic_state are on (DM_VK_FB_LOOP=0 leaves them off): a draw sampling its own attachment says so (vka_draw.c)
