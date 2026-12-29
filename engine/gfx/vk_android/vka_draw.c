@@ -69,7 +69,7 @@ dm_mod_vp_adjust_t *vka_vp_adjust_get(void) { return &vka_vp_adjust; }   // the 
 void vka_draw_force(int on) { g_force_draws = on; }
 static int draws_on(void) {
     int env = VKA_ENV("DM_VK_DRAW", -1); if (env > 0) env = 1;
-    int on = g_force_draws || (env >= 0 ? env : (V.placed || V.fd_alias));
+    int on = g_force_draws || (env >= 0 ? env : (V.placed || V.fd_alias || V.mali_staging));
     if (!on) VRED_ONCE("draws and dispatches are off (%s): their records are skipped; events, counters and fences still signal", env == 0 ? "DM_VK_DRAW=0" : "no placed guest memory, so the GPU would see no pool; DM_VK_DRAW=1 turns them on");
     return on;
 }
@@ -249,7 +249,7 @@ static int rt_same(const p_set_rt *a, int ha, const p_set_rt *b, int hb) {
 // pass of the same formats (vka_rp_compat: Vulkan's compatibility ignores loads and clears); graphics pipeline libraries take the same render pass (vka_pso.c gpl_link). Restart only
 int vka_classic_rp(void) {   // decided once, after the device is made (V.imageless): pipelines and passes must agree for the whole run
     static int on = -1;
-    if (on < 0 && V.dev) { const char *e = getenv("DM_VK_CLASSIC_RP"); int want = e && atoi(e) != 0; on = want && V.imageless;
+    if (on < 0 && V.dev) { const char *e = getenv("DM_VK_CLASSIC_RP"); int def = (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY) ? 1 : 0; int want = (e && *e) ? (atoi(e) != 0) : def; on = want && V.imageless;
         if (on) VLOG("classic render passes (DM_VK_CLASSIC_RP)"); else if (want) VRED("classic render passes (DM_VK_CLASSIC_RP) need imagelessFramebuffer, which this device lacks: dynamic rendering"); }
     return on > 0;
 }
@@ -1053,7 +1053,7 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s; UB.q.m[mi].clean = clean;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { if (V.mali_staging) vka_mali_sync_to_gpu(addr, run); g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { if (V.mali_staging && !vka_tex_gw_since(addr, run, 0)) vka_mali_sync_ro(addr, run); g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
     g_ubs_copy++;   // DM_VK_UB_STATS
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
@@ -1282,7 +1282,7 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (want && run < want && nvn_sparse_run(addr, 1, &ph) > 0) { VkBuffer wb; VkDeviceSize wo; uint64_t wr = vka_vwin_run(addr, want, &wb, &wo); if (wr) { b = wb; o = wo; run = wr; } }
     if (!run) { UNPLACED(UNP_STORAGE, addr); VRED_ONCE("storage buffer at %#llx is not in placed guest RAM: it is not bound", (unsigned long long)addr); return 0; }   // counted
     if (run > V.sb_range) run = V.sb_range;
-    if (V.mali_staging) vka_mali_sync_to_gpu(addr, run);
+    if (V.mali_staging && !vka_tex_gw_since(addr, run, 0)) vka_mali_sync_ro(addr, run);
     *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
@@ -2452,7 +2452,7 @@ static void vin_bind(const vka_dstate *d) {
         if (addr && size) { VkBuffer cb; VkDeviceSize co; uint64_t run;   // a zero-size binding reads zeros (as Maxwell and nvn_mtl.m)
                     if (VRC[st].addr == addr && VRC[st].size == size && vka_gmem_gen_eq(VRC[st].gen, vg)) { cb = VRC[st].buf; co = VRC[st].off; run = size; }
                     else { run = vka_gpu_addr_run(addr, size, &cb, &co); VRC[st] = run == size ? (typeof(VRC[0])){addr, size, vg, cb, co} : (typeof(VRC[0])){0}; }
-                    if (run) { if (V.mali_staging) vka_mali_sync_to_gpu(addr, run); b = cb; o = co; sz = run; } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); } }   // counted
+                    if (run) { if (V.mali_staging && !vka_tex_gw_since(addr, run, 0)) vka_mali_sync_ro(addr, run); b = cb; o = co; sz = run; } else { UNPLACED(UNP_VERTEX, addr); VRED_ONCE("vertex stream at %#llx is not in placed guest RAM: it reads zeros", (unsigned long long)addr); } }   // counted
         vb_set(st, b, o, sz, &n0, &nn, rb, ro, rs);
     }
     if (VI.zero) vb_set(VI.zb, g_vdef.buf, g_vdef.off, sizeof g_vdef_words, &n0, &nn, rb, ro, rs);
@@ -3665,7 +3665,7 @@ DRAW_STEP void draw_emit(draw_st *c) {
             ibytes = vkdi_index_span(run, (unsigned)isz, (uint32_t)di->count, ind != 0);
             if (!ibytes || io % isz) SKIPU(UNP_INDEX, di->ibuf, "index buffer at %#llx has no aligned, fully placed index range: skipped", (unsigned long long)di->ibuf);
         }
-        if (V.mali_staging && ibytes) vka_mali_sync_to_gpu(di->ibuf, ibytes);
+        if (V.mali_staging && ibytes && !vka_tex_gw_since(di->ibuf, ibytes, 0)) vka_mali_sync_ro(di->ibuf, ibytes);
         ib_bind(ib, io, ibytes, it);
         if (ind) { VkBuffer b, cb; VkDeviceSize o, co;
                    if (mdi_n) { if (mdi_ranges(ind, mdi, mdi_n, mdi_st, 20, &b, &o, &cb, &co)) vk.vkCmdDrawIndexedIndirectCount(g_cb, b, o, cb, co, mdi_n, mdi_st); else mdi_cpu(1, ind, mdi, mdi_n, mdi_st); }

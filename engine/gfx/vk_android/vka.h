@@ -307,6 +307,7 @@ uint64_t vka_mem_placed_bytes(uint64_t *peak);     // bytes of placed Vulkan mem
 // Mali shadow buffer sync (DM_VK_MALI_STAGING): copy [addr, addr+size) between guest RAM and the shadow buffer.
 // No-ops when V.mali_staging == 0 or when addr is not in a Mali shadow segment. Caller must NOT hold g_rw.
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size);
+void vka_mali_sync_ro(uint64_t addr, uint64_t size);
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_sync_reset(void);
