@@ -165,6 +165,44 @@ static void desc_lock_install(const char *driver_name) {
              V.driver_id == VK_DRIVER_ID_QUALCOMM_PROPRIETARY ? ver : "n/a", V.qcom_old ? ", before 512.800" : "");
 }
 
+// Arm Mali GPU fault log reader (from Swap2 Native via 3decker-NX): Arm's proprietary driver prints GROUP_ERROR
+// lines with sideband(0x...) and status(0x...) to stdout without always returning VK_ERROR_DEVICE_LOST.
+// DM_VK_MALI_FAULTS (restart; default 1 on Arm proprietary): 0 off, 2 reads stdout log on any driver.
+#include "vka_mali_fault.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <unistd.h>
+static vkmf_table g_mf;
+static void mali_fault(uint64_t addr, uint32_t status, void *u) {
+    (void)u; uint32_t c = vkmf_count(&g_mf, addr, status); char k[160], d[320];
+    if (g_mf.other == 1) VRED_ONCE("GPU fault (Mali): more than %d addresses: the others are not named", VKMF_ADDRS);
+    if (!c) return;
+    vkmf_status(status, k, sizeof k);
+    if (!vkmf_is_memory(status)) { VRED("GPU fault (Mali): %s, sideband %#llx, %u time%s (%u faults in all)", k, (unsigned long long)addr, c, c == 1 ? "" : "s", g_mf.all); return; }
+    void vka_mem_describe(uint64_t, char *, size_t); vka_mem_describe(addr, d, sizeof d);
+    VRED("GPU page fault (Mali): address %#llx, %s, %u time%s (%u faults in all): %s", (unsigned long long)addr, k, c, c == 1 ? "" : "s", g_mf.all, d);
+}
+static void *mali_fault_main(void *arg) {
+    int fd = (int)(intptr_t)arg; pthread_setname_np(pthread_self(), "vk-malifault"); vka_fp_host("vk-malifault");
+    static vkmf_scan sc; static char b[16384]; off_t at = lseek(fd, 0, SEEK_END); if (at < 0) at = 0;
+    for (;;) {
+        ssize_t n = pread(fd, b, sizeof b, at);
+        if (n > 0) { at += n; vkmf_feed(&sc, b, (size_t)n, mali_fault, NULL); continue; }
+        if (n < 0 && errno != EINTR) { VLOG("GPU faults (Mali): the log cannot be read (%s): stopped", strerror(errno)); close(fd); return NULL; }
+        struct stat st; if (!fstat(fd, &st) && st.st_size < at) at = st.st_size;
+        nanosleep(&(struct timespec){0, 100000000}, NULL);
+    }
+}
+static void mali_fault_start(void) {
+    int on = VKA_ENV("DM_VK_MALI_FAULTS", 1); if (!on || (V.driver_id != VK_DRIVER_ID_ARM_PROPRIETARY && on != 2)) return;
+    struct stat st; int fd = -1; pthread_t th;
+    if (fstat(1, &st) || !S_ISREG(st.st_mode)) { VLOG("GPU faults (Mali): stdout is not a file: driver faults not named"); return; }
+    if ((fd = open("/proc/self/fd/1", O_RDONLY | O_CLOEXEC)) < 0) { VLOG("GPU faults (Mali): cannot open stdout log (%s)", strerror(errno)); return; }
+    if (pthread_create(&th, NULL, mali_fault_main, (void *)(intptr_t)fd)) { close(fd); VLOG("GPU faults (Mali): reader thread failed to start"); return; }
+    pthread_detach(th); VLOG("GPU faults (Mali): reading driver GROUP_ERROR lines from stdout log (DM_VK_MALI_FAULTS=0 off)");
+}
 static int init_once(void) {
     void *lib = vka_driver_open();   // DM_VK_DRIVER: a custom driver through libadrenotools (vka_driver.c); NULL = the system's
     if (!lib) lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
@@ -502,6 +540,7 @@ static int init_once(void) {
     if (!swap) VRED("no VK_KHR_swapchain: nothing is presented");
     vka_rs_init();   // DM_RES_SCALE, and the device's depth blits said in the log (vka_tex.c vka_resscale.inc)
     vka_present_init();
+    mali_fault_start();
     return 1;
 }
 int vka_init(void) {
