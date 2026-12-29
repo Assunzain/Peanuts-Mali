@@ -58,7 +58,6 @@ static void logq_flush(void) {
 #include <fcntl.h>
 #include "vka_mapbudget.h"
 #include "vka_fd_alias.h"
-#include "vka_ahb_alias.h"
 #include "vka_fileback.h"
 #include "vka_holes.h"   // ranges given back inside a placed segment
 #include "vka_pend.h"
@@ -536,6 +535,8 @@ static void fd_alias_gpu_probe(void) {
 // Where a placement's time goes (logged every 256 placements): buffer and allocation, the protections read, the copy, the maps, the prefault, the protections put back
 static uint64_t g_ph[6], g_ph_n;
 static __thread uint64_t t_place_bytes, t_pend_ns;   // this thread's bytes placed and time in pend_wait (gpb_pool_add's attribution: other threads place while it waits)
+int plat_mem_read(uint64_t addr, void *buf, size_t len);
+#include "vka_ahb_alias.h"
 static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     VkDeviceSize n = hi - lo; seg_t s = {lo, hi, .refs = 1}; VkResult r; uint64_t p0 = mono_ns(), p1, p2, p3, p4, p5;
     vka_fd_memory exported = {.fd = -1};
