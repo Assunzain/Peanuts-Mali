@@ -574,6 +574,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
     // Mali shadow staging: keep guest RAM mapped normally and expose a separate Vulkan buffer.
     // Activation remains opt-in until device validation confirms the complete synchronization path.
     if (V.mali_staging) {
+        uint64_t ms0 = mono_ns(), ms1, ms2, ms3, ms4;
         if (!(s.buf = seg_buffer(n))) { VRED("pool memory %#lx+%#llx: Mali shadow buffer vkCreateBuffer failed", (unsigned long)lo, (unsigned long long)n); return 0; }
         VkMemoryRequirements mr; vk.vkGetBufferMemoryRequirements(V.dev, s.buf, &mr);
         /* A shadow segment may also back a sparse virtual-pool window. Keep
@@ -596,6 +597,7 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         if ((r = vk.vkBindBufferMemory(V.dev, s.buf, s.mem, 0))) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); VRED("Mali shadow vkBindBufferMemory failed: %d", r); return 0; }
         void *mapped = NULL;
         if ((r = vk.vkMapMemory(V.dev, s.mem, 0, VK_WHOLE_SIZE, 0, &mapped)) || !mapped) { vk.vkDestroyBuffer(V.dev, s.buf, NULL); vk.vkFreeMemory(V.dev, s.mem, NULL); VRED("Mali shadow vkMapMemory failed: %d", r); return 0; }
+        ms1 = mono_ns();
         /* Guest pools can contain inaccessible pages (for example released
          * holes). Match the native placement copy semantics: copy readable
          * runs and zero the rest instead of blindly faulting on the whole span. */
@@ -605,8 +607,10 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         (void)prot_known(initial_pr, &initial_n, lo, lo + n);
         copy_readable((uint8_t *)mapped, lo, initial_pr, initial_n);
         nvn_dirty_unhold();
+        ms2 = mono_ns();
         s.mem_size = mr.size; s.mali_mapped = mapped;
         if (s.mali_cached) mali_flush_range(s.mem, 0, n, s.mem_size);
+        ms3 = mono_ns();
         if (V.bda) { VkBufferDeviceAddressInfo bai = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO, .buffer = s.buf}; s.bda = vk.vkGetBufferDeviceAddress(V.dev, &bai); }
         pthread_rwlock_wrlock(&g_rw);
         sg_insert(&s); g_placed_bytes += n;
@@ -614,7 +618,13 @@ static int place(uintptr_t lo, uintptr_t hi, VkDeviceSize *grow) {
         t_place_bytes += n;
         pthread_rwlock_unlock(&g_rw);
         vka_mem_grew(n);
-        VLOG("Mali shadow segment %#lx+%#llx allocated (host memory type %u, cached=%d)", (unsigned long)lo, (unsigned long long)n, mt, s.mali_cached);
+        ms4 = mono_ns();
+        static _Atomic unsigned mali_place_logs;
+        unsigned mn = atomic_fetch_add_explicit(&mali_place_logs, 1, memory_order_relaxed);
+        if (mn < 16 || !(mn & 63))
+            VLOG("Mali shadow segment %#lx+%#llx allocated (type %u, cached=%d): setup %.2f ms, guest copy %.2f ms, flush %.2f ms, table+address %.2f ms, total %.2f ms",
+                 (unsigned long)lo, (unsigned long long)n, mt, s.mali_cached,
+                 (ms1 - ms0) / 1e6, (ms2 - ms1) / 1e6, (ms3 - ms2) / 1e6, (ms4 - ms3) / 1e6, (ms4 - ms0) / 1e6);
         return 1;
     }
     if (V.fd_alias) {
