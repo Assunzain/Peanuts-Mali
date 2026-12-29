@@ -50,7 +50,7 @@ public final class MainActivity extends Activity {
     private LinearLayout gameBox;   // the game cards (refresh)
     private PeanutBackgroundView bananas;   // the drifting bananas behind the screen
     private TextView poppedText;   // Settings › About: "Bananas Popped: n" (null when Settings is not shown)
-    private Ui.Setting overlayRow, resRow, capRow, upsRow, sharpRow, drsRow, lsfgRow, fgOptionsRow, gpuRow, updateRow, timeRow;
+    private Ui.Setting overlayRow, resRow, capRow, upsRow, sharpRow, drsRow, lsfgRow, fgOptionsRow, gpuRow, autoTuneRow, autoTuneToastRow, updateRow, timeRow;
     private boolean resumed, settingsPage;
     private boolean advancedOpen;   // the Advanced page (AdvancedPage) is open over Settings or a game's page
     private String advancedTitleId, advancedName;   // its game (null: Settings' page for every game)
@@ -432,6 +432,13 @@ public final class MainActivity extends Activity {
         LinearLayout sys = settingsCard(content);
         gpuRow = new Ui.Setting(this, "🎮", "GPU driver", v -> dev.peanuts.ui.DriverActivity.open(this)).chevron(this);   // the GPU driver page (dev.peanuts.ui.DriverActivity) in place of GpuDriver.dialog
         sys.addView(gpuRow.view);
+        autoTuneRow = new Ui.Setting(this, "🧠", "SoC Auto-Optimization", null)
+                .toggle(this, Prefs.autoTune(this), (b, on) -> { Prefs.autoTune(this, on); refreshSettings(); });
+        sys.addView(autoTuneRow.view);
+        autoTuneToastRow = new Ui.Setting(this, "ℹ️", "Optimal profile notifications", null)
+                .toggle(this, Prefs.autoTuneToast(this), (b, on) -> Prefs.autoTuneToast(this, on))
+                .value("Toast when an optimal SoC profile is applied");
+        sys.addView(autoTuneToastRow.view);
         timeRow = new Ui.Setting(this, "🕒", "Time of day", v -> TimeOfDay.dialog(this, this::refreshSettings)).chevron(this);   // the clock the next start gives the game (Prefs.timeOverride → DM_TIME)
         sys.addView(timeRow.view);
         Ui.Setting usersRow = new Ui.Setting(this, "👤", "Users", null).chevron(this);   // the console's users and the one games start with (UsersUi.java)
@@ -540,6 +547,7 @@ public final class MainActivity extends Activity {
         fgOptionsRow.view.setVisibility(BuildConfig.NX_LSFG && Lsfg.on(this) ? View.VISIBLE : View.GONE);   // as FSR sharpness under the Upscaler: only while a generator is chosen
         GpuDriver.Info d = GpuDriver.selected(this);
         gpuRow.value(d == null ? "System" : d.label());
+        if (autoTuneRow != null) autoTuneRow.value(SocAutoTune.settingsSummary(this));
         timeRow.value(TimeOfDay.label(this));
     }
 

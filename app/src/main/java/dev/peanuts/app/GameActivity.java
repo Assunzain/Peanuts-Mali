@@ -1181,6 +1181,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             // DM_TEST_CRASH (a test crash, ExitWatch): the test app only
             if (!testApp() && user.removeIf(kv -> kv.startsWith("DM_TEST_CRASH="))) unknownNotes.add("[nxlaunch] DM_TEST_CRASH not taken: the test app only");
             dev.peanuts.play.PlayMode.complete(this, env, user);   // a Local start's mods value from what it runs, its Wi-Fi lock and room beacon; online play's lines when the start goes online (PlayMode)
+            String autoTuneNote = SocAutoTune.applyEnv(this, id, env, user);
+            String autoTuneToast = SocAutoTune.toastText(this, id);
             env.addAll(user);
             // oe::ExecuteProgram: the launch parameter the program before this one handed over (ProgramSwitchActivity), after the user's lines so that none replaces it
             String oeParam = getIntent().getStringExtra("oe_launch_param");
@@ -1251,6 +1253,8 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             if (testSave != null) Native.note("[nxlaunch] test app: DM_SAVE from env-" + id + ".txt: " + testSave);
             Native.note("frame generation: " + (Lsfg.on(this, id) ? "on, " + Lsfg.backendOf(this, id) : "off") + "; " + Lsfg.note);
             Native.note(gpuNote + " (picked in the launcher; a DM_VK_DRIVER line in env.txt wins, the host's [vk] driver line says which ran)");
+            Native.note(autoTuneNote);
+            if (autoTuneToast != null) ui.post(() -> dev.peanuts.ui.Toasts.makeText(GameActivity.this, autoTuneToast, Toast.LENGTH_LONG).show());
             Native.note(Recommend.logLine(Prefs.recStates(this, id)));   // each recommended setting with its value and source (yours / recommended / default); env.txt lines come later and win
             if (resNote != null) Native.note(resNote);
             if (shapeNote != null) Native.note(shapeNote);

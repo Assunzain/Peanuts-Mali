@@ -729,4 +729,12 @@ public final class Prefs {
      *  shipped (16:9). GameActivity passes DM_PATCH_VARIANT=<variant> and DM_VK_PICTURE_ASPECT=<label>; the pack holds both versions (pack_android.py rewrite_variants) */
     static String aspect(Context c, String titleId) { return of(c).getString(gameKey("aspect", titleId), null); }
     static void aspect(Context c, String titleId, String label) { put(c, gameKey("aspect", titleId), label); }
+
+    /** Automatic SoC/GPU per-game tuning (Settings › Graphics › Driver, on by default; user choices and env.txt always win) */
+    static boolean autoTune(Context c) { return of(c).getBoolean("soc_auto_tune", true); }
+    static void autoTune(Context c, boolean on) { of(c).edit().putBoolean("soc_auto_tune", on).commit(); }
+
+    /** Show a toast notification when an optimal SoC profile is applied at game launch */
+    static boolean autoTuneToast(Context c) { return of(c).getBoolean("soc_auto_tune_toast", true); }
+    static void autoTuneToast(Context c, boolean on) { of(c).edit().putBoolean("soc_auto_tune_toast", on).commit(); }
 }
