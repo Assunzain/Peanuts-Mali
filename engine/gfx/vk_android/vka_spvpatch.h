@@ -169,3 +169,7 @@ uint32_t *vka_spv_clip_synth_fs(uint32_t loc, uint32_t plane_mask, size_t *out_n
 // Rejects EarlyFragmentTests, interlocks, control barriers, Clip/CullDistance reads, and colliding Input locations.
 // Returns malloc'd SPIR-V (*out_nw words), or NULL with reason in err.
 uint32_t *vka_spv_clip_inject_fs(const uint32_t *w, size_t nw, uint32_t loc, uint32_t plane_mask, size_t *out_nw, char *err, size_t errn);
+
+// Trim the unused 1-element CullDistance member from a per-vertex block that also declares 8 ClipDistances,
+// avoiding VUID 00710 on drivers where maxCombinedClipAndCullDistances == 8 (DM_VK_MALI_TRIM_CULL).
+size_t vka_spv_trim_cull(uint32_t *w, size_t nw);

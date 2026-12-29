@@ -757,6 +757,8 @@ static uint32_t *lib_words(const vka_shlib *L, const dmsh_vk_entry *e, const dms
     const tp_ent *tp = w ? tabpool_of(L, e) : NULL;   // its arrays over tables of handles read through the pool (above)
     if (tp) { size_t on = 0; int s = 0; char e2[200]; uint32_t *o = vka_spv_table_pool(w, *nb / 4, tp->t, tp->nt, DMSH_VK_SET_POOL, DMSH_VK_POOL_TEX_BINDING, vka_bindless_tex_slots() - 1, &on, &s, e2, sizeof e2);
               if (o) { free(w); w = o; *nb = on * 4; } }
+    // Per-vertex block declares 8 clip + 1 cull distance: one more than drivers with maxCombinedClipAndCullDistances == 8 allow (VUID 00710)
+    if (w && e && e->stage <= DMSH_VK_STAGE_GS && V.props.limits.maxCombinedClipAndCullDistances == 8 && VKA_ENV("DM_VK_MALI_TRIM_CULL", 1)) *nb = vka_spv_trim_cull(w, *nb / 4) * 4;
     const csimg_ent *ci = w ? csimg_of(L, e) : NULL;   // compute UBO_PTR NOSLOT storage image arrays -> scalar IMG_UBO
     if (ci) { size_t on = 0; int ns = 0; char e2[200]; vka_csimg_site s2[32];
               uint32_t *o = vka_spv_cs_img_ubo(w, *nb / 4, ci->ubo_binds, ci->ubo_regs, ci->n_ubo, ci->c0_bind, ci->ns_binds, ci->n_ns, ci->used_mask, s2, 32, &ns, &on, e2, sizeof e2);

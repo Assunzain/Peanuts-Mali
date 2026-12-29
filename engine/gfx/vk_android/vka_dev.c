@@ -374,7 +374,12 @@ static int init_once(void) {
     vk.vkGetPhysicalDeviceFeatures2(V.pd, &f2);
     const VkBool32 clip_supported = f2.features.shaderClipDistance;
     const VkBool32 bc_supported = f2.features.textureCompressionBC;
-    f2.features.robustBufferAccess = VK_FALSE; f13.robustImageAccess = VK_FALSE;
+    int mali_robust = 0;
+    if (pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY) { const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS"); mali_robust = (re && *re) ? (atoi(re) > 0 || !strcmp(re, "true")) : 1; }
+    else if (pdr0.driverID == VK_DRIVER_ID_MESA_PANVK) { const char *re = getenv("DM_VK_MALI_ROBUST_ACCESS"); mali_robust = (re && *re) ? (atoi(re) > 0 || !strcmp(re, "true")) : 0; }
+    f2.features.robustBufferAccess = mali_robust && f2.features.robustBufferAccess ? VK_TRUE : VK_FALSE;
+    if (f2.features.robustBufferAccess) VLOG("Mali robustBufferAccess enabled (DM_VK_MALI_ROBUST_ACCESS=1)");
+    f13.robustImageAccess = VK_FALSE;
     f12.bufferDeviceAddressCaptureReplay = VK_FALSE; f12.bufferDeviceAddressMultiDevice = VK_FALSE;
     frob.robustBufferAccess2 = VK_FALSE; frob.robustImageAccess2 = VK_FALSE;   // only nullDescriptor: unbound slots read a null descriptor
     ffault.deviceFaultVendorBinary = VK_FALSE; g_fault_on = x_fault && ffault.deviceFault;   // (the vendor's binary dump: not read)
