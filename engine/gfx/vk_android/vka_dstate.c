@@ -1,6 +1,8 @@
 // A queue's draw state (vka_dstate): NVN's defaults, the state records a queue takes as vka_exec.c walks them (vka_state_op), and the stamps that tell a draw
 // which inputs changed. Split from vka_draw.c, which reads the state at each draw
 #include "vka_draw_int.h"
+#include "vka_bindmemo.h"
+static int vin_guard(void) { return VKA_ENV("DM_VK_MALI_VIN_STAMP_GUARD", 0) != 0; }
 #include "../nvn/nvn_vprange.h"   // the viewport range of a VIEWPORTS or VP_SWIZZLE record (vka_state_op)
 #include "vka_bindprog.h"   // the stages a BindProgram record replaces (vka_state_op)
 #include "../../host/plat/plat.h"
@@ -63,16 +65,16 @@ int vka_state_op(vka_dstate *d, uint32_t op, const void *a) {
         case 5: memcpy(&d->ds, b->bytes, sizeof d->ds); break;
         }
         break; }
-    case OP_BIND_VATTR: { const p_bind_vattr *b = a; d->s_vfmt = vka_stamp();
+    case OP_BIND_VATTR: { const p_bind_vattr *b = a; int moved = !vin_guard();
         // The bind replaces the attribute state: shader inputs past its count read the default attribute (0, 0, 0, 1) (vin_build).
         // Merging kept the attributes past the count from earlier binds, so such an input read another mesh's format and offset from this mesh's stream.
         if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) {   // bounded draw ranges
-            if (g_vattr_clear) { memset(d->attr, 0, sizeof d->attr); d->nattr = 0; }
-            memcpy(&d->attr[b->first], b->st, 4 * (size_t)b->n); if (b->first + b->n > d->nattr) d->nattr = b->first + b->n;
+            moved |= vkbm_put_run(d->attr, 4, 16, &d->nattr, b->st, b->first, b->n, g_vattr_clear);
         }
+        if (moved) d->s_vfmt = vka_stamp();
         break; }
-    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; d->s_vfmt = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) { memcpy(&d->stream[b->first], b->st, 8 * (size_t)b->n); if (b->first + b->n > d->nstream) d->nstream = b->first + b->n; } break; }   // bounded draw ranges
-    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); d->s_vbuf = vka_stamp(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) memcpy(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n); break; }
+    case OP_BIND_VSTREAM: { const p_bind_vstream *b = a; int moved = !vin_guard(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) moved |= vkbm_put_run(d->stream, 8, 16, &d->nstream, b->st, b->first, b->n, 0); if (moved) d->s_vfmt = vka_stamp(); break; }   // bounded draw ranges
+    case OP_BIND_VBUF: case OP_BIND_VBUF1: { p_bind_vbuf tmp; const p_bind_vbuf *b = vbuf_rec(op, a, &tmp); int moved = !vin_guard(); if ((unsigned)b->first <= 16 && (unsigned)b->n <= 16u - (unsigned)b->first) moved |= vkbm_put(&d->vbuf[b->first], b->r, sizeof *b->r * (size_t)b->n, 1); if (moved) d->s_vbuf = vka_stamp(); break; }
     case OP_BIND_UBO: case OP_BIND_UBO_SMALL: { p_bind_buf tmp; const p_bind_buf *b = bind_buf_rec(op, a, &tmp); if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->ubo_dirty[b->stage] |= 1u << b->index; d->b.ubo[b->stage][b->index] = (vka_range){b->addr, b->size}; } break; }
     case OP_BIND_SSBO: { const p_bind_buf *b = a; if (b->stage >= 0 && b->stage < VKA_NSTAGE && b->index >= 0 && b->index < 16) { d->b.ssbo[b->stage][b->index] = (vka_range){b->addr, b->size}; d->s_ssbo[b->stage] = vka_stamp(); } break; }
     case OP_BIND_TEX: case OP_BIND_TEX1: { p_bind_handles t1; const p_bind_handles *b = bind_rec(op, a, &t1);

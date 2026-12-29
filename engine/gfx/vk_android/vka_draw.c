@@ -1725,6 +1725,24 @@ static int csa_find(uint16_t binding, uint16_t elem, VkImageView *v, VkFormat *f
     return 0;
 }
 
+// Adapted from MaliPeanutGPT 9e2840f3 (MIT): bind a buffer texture rewritten to StorageBuffer for its R32ui atomics.
+static int res_tbuf_ssbo(const vka_res *r) { return r->desc == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER && (r->what == VKA_R_IMG || r->what == VKA_R_TBUF); }
+static int tbuf_ssbo_desc(const vka_shader *sh, const vka_res *r, VkDescriptorBufferInfo *bi) {
+    uint64_t addr = 0; uint32_t elems = 0; int nf = 0; vka_fmt f;
+    if (!r->tid || !vka_tex_id_buffer(r->tid, &addr, &elems, &nf) || !elems || !vka_fmt_of(nf, &f) || f.bpb != 4) return 0;
+    uint64_t bytes = (uint64_t)elems * 4;
+    if (V.sb_range && bytes > V.sb_range) bytes = V.sb_range;
+    VkBuffer b = VK_NULL_HANDLE; VkDeviceSize o = 0;
+    uint64_t run = vka_gpu_addr_run(addr, bytes, &b, &o), al = V.sb_align > 1 ? V.sb_align : 1;
+    if (run < bytes || o % al) {
+        static _Atomic int nm; if (atomic_fetch_add(&nm, 1) < 8)
+            VRED("shader %016llx binding %u: the buffer texture at %#llx (%llu bytes), a storage buffer for its atomics, is %s: not bound (DM_VK_MALI_TBUF_ATOMIC_SSBO=0: a texel buffer again)",
+                 (unsigned long long)sh->key, r->binding, (unsigned long long)addr, (unsigned long long)bytes, run < bytes ? "not in placed guest memory" : "not aligned to the device's storage buffer offset");
+        return 0; }
+    if ((r->flags & (DMSH_VK_BF_RW | DMSH_VK_BF_ATOMIC)) && VKA_ENV("DM_VK_TBUF_GW", 1)) vka_tex_gw_tbuf(addr, bytes);
+    *bi = (VkDescriptorBufferInfo){b, o, bytes};
+    return 1;
+}
 static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const vka_res *r, int n, int pool, c0_at *c0) {
     int tbuf_gw = vka_tex_gw_tbuf_pending(0, UINT64_MAX);
     for (int i = 0; i < n; i++) {
@@ -1776,6 +1794,7 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
                 if (!drv_seg(d, st, r[i].bank, pool, bi, c0)) return 0;
                 if (g_prof) g_ps[3] += cntvct() - td_;
                 break; }
+            case VKA_R_IMG: case VKA_R_TBUF: ok = storage && tbuf_ssbo_desc(sh, &r[i], bi); break;
             case VKA_R_GMEM_MAP: ok = gmem_map(bi); break;
             case VKA_R_GMEM_LOG: ok = gmem_log(bi); break;
             case VKA_R_SHARED_SPILL: ok = st == 5 && g_spill_range && g_spill.buf; if (ok) *bi = (VkDescriptorBufferInfo){g_spill.buf, g_spill.off, g_spill_range}; break;
@@ -2127,7 +2146,7 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         const vka_res *r = g_wk.r[st];
         // single-pass image preparation over stage bindings
         for (int i = 0; i < g_wk.n[st]; i++) {
-            if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER) continue;
+            if ((r[i].what != VKA_R_TEX && r[i].what != VKA_R_IMG) || !r[i].tid || r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER || r[i].desc == VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER || res_tbuf_ssbo(&r[i])) continue;
             int is_buf = vka_tex_id_is_buffer(r[i].tid);
             if (tbuf_gw && is_buf && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && tbuf_img_gpu(r[i].tid, r[i].dim)) {
                 if (r[i].what == VKA_R_TEX && tbuf_img_make(r[i].tid, r[i].dim, dry)) { any = 1; if (dry) return 1; }
@@ -4085,7 +4104,7 @@ void vka_dispatch(vka_dstate *d, const p_dispatch *dp) {
     vka_rw_point(g_cb, 'd', sh[5]->key, 0, 0);
     if (vka_nan_on()) {   // DM_VK_NANSCAN: the storage images this dispatch wrote
         vka_img *ims[32]; int m = 0;
-        for (int i = 0; i < g_wk.n[5] && m < 32; i++) if (g_wk.r[5][i].what == VKA_R_IMG && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER /* no image */) ims[m++] = vka_tex_id_img(g_wk.r[5][i].tid, g_cb);
+        for (int i = 0; i < g_wk.n[5] && m < 32; i++) if (g_wk.r[5][i].what == VKA_R_IMG && g_wk.r[5][i].tid && g_wk.r[5][i].desc != VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER /* no image */ && !res_tbuf_ssbo(&g_wk.r[5][i])) ims[m++] = vka_tex_id_img(g_wk.r[5][i].tid, g_cb);
         vka_nan_dispatch(g_cb, sh[5]->key, ims, m);
     }
     g_dispatches++;

@@ -105,3 +105,6 @@ uint32_t *vka_spv_lower_addr64(vka_addr64_res *lo, const uint32_t *spv, size_t n
 // Whether every module made goes through vka_spv_lower_addr64: sw the DM_VK_I64_ADDR_LOWER value (-1 unset, 0 off, else on), has_int64 the device's shaderInt64
 static inline int vka_spv_addr64_wanted(int sw, int has_int64) { return sw < 0 ? !has_int64 : sw != 0; }
 
+// Adapted from MaliPeanutGPT 9e2840f3 (MIT): rewrite eligible R32ui STORAGE_TEXEL_BUFFER bindings used only through
+// OpImageTexelPointer (+OpAtomic*) and optional OpImageQuerySize to StorageBuffer (`struct { uint data[]; }`).
+uint32_t *vka_spv_tbuf_atomic_ssbo(const uint32_t *w, size_t nw, uint32_t set, uint64_t bind_mask, size_t *out_nw, uint64_t *out_mask, char *err, size_t errn);
