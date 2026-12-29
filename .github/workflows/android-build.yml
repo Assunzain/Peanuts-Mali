@@ -71,7 +71,7 @@ jobs:
       - name: Build Android packer stage
         run: |
           sudo apt-get update
-          sudo apt-get install -y zsh
+          sudo apt-get install -y zsh python3-fonttools
           zsh scripts/ondevice-stage.sh "$RUNNER_TEMP/pack-work"
 
       - name: Build Yaz0 extension (_nxyaz0.so)
