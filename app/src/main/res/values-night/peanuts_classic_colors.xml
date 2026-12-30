@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Classic: copies of upstream's pn_* night set (main/res/values-night/colors.xml), which the theme colour lists replace. tests/test_themes.py checks that they stay equal -->
-    <color name="pn_classic_bg">#FF17120C</color>
-    <color name="pn_classic_card">#FF241C14</color>
-    <color name="pn_classic_card_stroke">#FF3A2E20</color>
-    <color name="pn_classic_tint">#FF3A2D17</color>
-    <color name="pn_classic_primary">#FFFFD43B</color>
-    <color name="pn_classic_primary_deep">#FFF2B705</color>
-    <color name="pn_classic_on_primary">#FF3B2611</color>
-    <color name="pn_classic_text">#FFFFF1D2</color>
-    <color name="pn_classic_text_2">#FFCDB48C</color>
-    <color name="pn_classic_accent">#FFFFD43B</color>
-    <color name="pn_classic_leaf">#FF7FC79A</color>
-    <color name="pn_classic_on_leaf">#FF10241A</color>
-    <color name="pn_classic_danger">#FFFF9670</color>
-    <color name="pn_classic_danger_tint">#FF3D2016</color>
-    <color name="pn_classic_warn_tint">#FF3F3014</color>
+    <!-- Peanuts Mali Classic dark theme: deep slate-teal palette matched to the #0D4A5C / #22D3EE logo -->
+    <color name="pn_classic_bg">#FF0B1C24</color>
+    <color name="pn_classic_card">#FF122833</color>
+    <color name="pn_classic_card_stroke">#FF1E4050</color>
+    <color name="pn_classic_tint">#FF163644</color>
+    <color name="pn_classic_primary">#FF22D3EE</color>
+    <color name="pn_classic_primary_deep">#FF00A8C6</color>
+    <color name="pn_classic_on_primary">#FF07171F</color>
+    <color name="pn_classic_text">#FFE6F6F9</color>
+    <color name="pn_classic_text_2">#FF8BB4C0</color>
+    <color name="pn_classic_accent">#FF4CE2F5</color>
+    <color name="pn_classic_leaf">#FF0D4A5C</color>
+    <color name="pn_classic_on_leaf">#FFEDF8FA</color>
+    <color name="pn_classic_danger">#FFFF8C6B</color>
+    <color name="pn_classic_danger_tint">#FF3D221A</color>
+    <color name="pn_classic_warn_tint">#FF143542</color>
 </resources>
