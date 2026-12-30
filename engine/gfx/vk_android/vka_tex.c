@@ -8,6 +8,7 @@
 // vka_tex_gw.c (GPU writes into guest memory), vka_tex_upload.c (uploads), vka_tex_sync.c (guest storage and images both ways), vka_tex_desc.c (the descriptor
 // tables and per-draw lookups); what they share: vka_tex_int.h
 #include "vka_tex_int.h"
+#include "vka_bc_dec.h"
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -365,11 +366,11 @@ vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {
 // DM_VK_UBWC_RAWVIEW (default 1, every game; found on Xenoblade Chronicles: Definitive Edition): raw uint views of packed 4-byte formats (class_twin) and uncompressed
 // images that hold one (img_create_ rawv). 0: both as before. Read once with the device (restart)
 // Arm Mali AFBC workaround (idea from Valhall Native by NeeKinG, reimplemented via 3decker-NX): Arm's driver can lose track of AFBC state on images kept in
-// VK_IMAGE_LAYOUT_GENERAL when using 10-bit packed formats or mixed-layout view format lists. DM_VK_MALI_NO_AFBC (restart; requires VK_EXT_image_compression_control):
-// 0 = off, 1 = disable AFBC on 10-bit packed / mixed-layout colour or storage targets (default on Arm proprietary), 2 = disable on all uncompressed colour/storage targets.
+// VK_IMAGE_LAYOUT_GENERAL when using 10-bit packed formats, mixed-layout view format lists, or CPU-decoded BCn textures. DM_VK_MALI_NO_AFBC (restart; requires VK_EXT_image_compression_control):
+// 0 = off, 1 = disable AFBC on 10-bit packed / mixed-layout colour or storage targets, 2 = disable on all uncompressed colour/storage targets and CPU-decoded BCn textures (default on Arm proprietary).
 int vka_mali_no_afbc(void) {
     static int v = -1;
-    if (v < 0) { const char *e = getenv("DM_VK_MALI_NO_AFBC"); v = !V.comp_ctl ? 0 : e && *e ? atoi(e) : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1 : 0; if (v < 0) v = 0; }
+    if (v < 0) { const char *e = getenv("DM_VK_MALI_NO_AFBC"); v = !V.comp_ctl ? 0 : e && *e ? atoi(e) : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 2 : 0; if (v < 0) v = 0; }
     return v;
 }
 static int is_10bit_pack(VkFormat x) {
@@ -378,7 +379,9 @@ static int is_10bit_pack(VkFormat x) {
 }
 static int mali_no_afbc_wants(const vka_fmt *f, const vka_img *im, VkImageUsageFlags u, const uint32_t *fls, int nfl) {
     int mode = vka_mali_no_afbc();
-    if (mode <= 0 || f->kind > 2 || compressed(f) || !(u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
+    if (mode <= 0 || f->kind > 2) return 0;
+    if (mode >= 2 && V.bc_decode && vka_bc_is_bcn(im->d.format)) return 1;
+    if (compressed(f) || !(u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
     if (mode >= 2 || is_10bit_pack(f->vk) || im->fl.any) return 1;
     for (int k = 0; k < nfl; k++) { VkFormat x = (VkFormat)fls[k];
         if (x != f->vk && x != srgb_twin(f->vk) && x != raw_unorm_twin(f->vk) && srgb_twin(x) != f->vk) return 1; }
@@ -509,7 +512,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img);
     if (r && no_afbc) { ci.pNext = nicc.pNext; no_afbc = 0; VRED_ONCE("DM_VK_MALI_NO_AFBC: the driver refused an image without AFBC (VkFormat %d, %d): made with AFBC as before", f->vk, r); r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img); }
     if (!r && no_afbc) { static _Atomic unsigned n_na; unsigned c = atomic_fetch_add(&n_na, 1) + 1;
-        if (c <= 4 || !(c & (c - 1))) VLOG("DM_VK_MALI_NO_AFBC=%d: a %ux%u target of VkFormat %d made without AFBC (Arm driver; 10-bit packed or mixed-layout views); %u so far", vka_mali_no_afbc(), im->w, im->h, (int)f->vk, c); }
+        if (c <= 4 || !(c & (c - 1))) VLOG("DM_VK_MALI_NO_AFBC=%d: a %ux%u image of VkFormat %d made without AFBC (Arm driver; uncompressed target or CPU-decoded BCn); %u so far", vka_mali_no_afbc(), im->w, im->h, (int)f->vk, c); }
     if (r && fcand) { fcand = 0; fli.pNext = rawv && V.comp_ctl ? &icc : NULL; ci.pNext = nfl ? &fli : NULL; r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img); }   // (uncompressed refused: no family, as before)
     if (r && res) { VRED_ONCE("sparse residency image of serial %llu: vkCreateImage %d: dense images instead", (unsigned long long)t->serial, r); *why = 2; free(im); return NULL; }
     if (r) { VRED("texture serial %llu %ux%ux%u format %#x (VkFormat %d) levels %u layers %u samples %u: vkCreateImage %d", (unsigned long long)t->serial, im->w, im->h, im->depth, d->format, f->vk, im->levels, im->layers, im->samples, r); free(im); return NULL; }
