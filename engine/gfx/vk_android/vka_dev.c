@@ -1265,6 +1265,11 @@ void vka_up_flush(void) {
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("upload batch %llu: %d (its images keep what they held)", (unsigned long long)v, r); }
     g_ub[k].val = v; g_n_ubatch++;
     retire(1, v);
+    if (!r && !vka_hung() && VKA_ENV("DM_VK_MALI_UP_SYNC", 0)) {
+        static _Atomic int noted;
+        if (!atomic_exchange(&noted, 1)) VLOG("DM_VK_MALI_UP_SYNC=1: waiting for queue idle after each upload batch (diagnostic)");
+        vka_queue_idle();
+    }
 }
 // Backpressure: the batches in flight hold at most DM_VK_UPLOAD_INFLIGHT_MB of staging (the oldest is waited for; the GPU runs them in queue order). Called where the
 // replay thread holds no lock (vka_tex_get after the table lock, chunk, the commit): the present and other threads that take the image table do not wait for the GPU
