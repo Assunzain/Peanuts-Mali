@@ -99,11 +99,14 @@ jobs:
         working-directory: app
         run: chmod +x ./gradlew
 
-      - name: Build signed Peanuts Native release APK
+      - name: Build signed Peanuts Mali release APK
         working-directory: app
         run: |
           ./gradlew \
             -PnxApp=peanuts \
+            -PnxAppId=mali \
+            -PnxLabel="Peanuts Mali" \
+            -PnxVersion=1.0.1 \
             -PnxRelease=true \
             -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
             apk
@@ -114,8 +117,8 @@ jobs:
             find build/outputs/apk/release out -maxdepth 2 -type f -name '*.apk' -print 2>/dev/null || true
             exit 1
           fi
-          cp "${APK_FILES[0]}" out/peanuts-native-signed.apk
-          ls -lh out/peanuts-native-signed.apk
+          cp "${APK_FILES[0]}" out/peanuts-mali-signed.apk
+          ls -lh out/peanuts-mali-signed.apk
 
       - name: Verify APK signature and package metadata
         run: |
@@ -124,13 +127,22 @@ jobs:
           APKANALYZER="$(find "$SDK_DIR" -type f -name apkanalyzer | head -1)"
           test -x "$APKSIGNER" || { echo "::error::apksigner not found under $SDK_DIR"; find "$SDK_DIR" -maxdepth 4 -type f -name apksigner -print; exit 1; }
           test -x "$APKANALYZER" || { echo "::error::apkanalyzer not found under $SDK_DIR"; exit 1; }
-          "$APKSIGNER" verify --verbose --print-certs app/out/peanuts-native-signed.apk
-          "$APKANALYZER" manifest application-id app/out/peanuts-native-signed.apk
+          "$APKSIGNER" verify --verbose --print-certs app/out/peanuts-mali-signed.apk
+          "$APKANALYZER" manifest application-id app/out/peanuts-mali-signed.apk
 
       - name: Upload signed APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: peanuts-native-tes-signed
-          path: app/out/peanuts-native-signed.apk
+          name: peanuts-mali-tes-signed
+          path: app/out/peanuts-mali-signed.apk
           if-no-files-found: error
 
+      - name: Publish signed APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="tes-signed-build-${{ github.run_number }}"
+          gh release create "$TAG" app/out/peanuts-native-signed.apk \
+            --target "${{ github.sha }}" \
+            --title "Peanuts Native TES signed build #${{ github.run_number }}" \
+            --notes "Signed release build from tes branch, commit ${{ github.sha }}. Install as an update only when the existing app has the same package ID and signing certificate."
