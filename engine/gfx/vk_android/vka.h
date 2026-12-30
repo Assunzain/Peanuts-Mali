@@ -312,6 +312,10 @@ void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_sync_reset(void);
 uint32_t vka_mali_iv_gen(void);
+void vka_mali_set_upload_opt_override(int mode);
+int vka_mali_upload_opt_on(void);
+void vka_mali_set_arch_opt_override(int mode);
+int vka_mali_arch_opt_on(void);
 int vka_mali_bar_opt_on(void);
 int vka_mali_tbdr_opt_on(void);
 

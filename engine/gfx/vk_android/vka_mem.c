@@ -1565,6 +1565,20 @@ static void mali_sync_dir(uint64_t addr, uint64_t size, int to_gpu) {
         }
     }
 }
+static _Atomic int g_m6e_opt_override = -1;
+void vka_mali_set_upload_opt_override(int mode) { atomic_store_explicit(&g_m6e_opt_override, mode, memory_order_relaxed); }
+int vka_mali_upload_opt_on(void) {
+    if (!V.mali_staging) return 0;
+    int ov = atomic_load_explicit(&g_m6e_opt_override, memory_order_relaxed);
+    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_UPLOAD_OPT", 0) != 0);
+}
+static _Atomic int g_m6f_arch_override = -1;
+void vka_mali_set_arch_opt_override(int mode) { atomic_store_explicit(&g_m6f_arch_override, mode, memory_order_relaxed); }
+int vka_mali_arch_opt_on(void) {
+    if (!V.mali_staging) return 0;
+    int ov = atomic_load_explicit(&g_m6f_arch_override, memory_order_relaxed);
+    return ov >= 0 ? (ov != 0) : (VKA_ENV("DM_VK_MALI_ARCH_OPT", 0) != 0);
+}
 int vka_mali_bar_opt_on(void) {
     return V.mali_staging && VKA_ENV("DM_VK_MALI_BAR_OPT", 1) != 0;
 }
@@ -1595,6 +1609,7 @@ static void mali_sync_cache_inval_locked(uint64_t addr, uint64_t size, uint32_t 
     // DM_VK_MALI_INVAL_BSEARCH (live, default 1; MaliPeanutGPT 8f398251 via 3decker-NX):
     // skip scanning g_mali_sync_cache when untouched this epoch, and cut g_mali_ivs via binary search.
     int quick = VKA_ENV("DM_VK_MALI_INVAL_BSEARCH", 1) != 0;
+    int keep_vp = vka_mali_upload_opt_on();
     if (!quick || (int32_t)(g_mali_sync_cache_ep - ep) >= 0) {
         for (int i = 0; i < MALI_SYNC_CACHE_SIZE; i++) {
             if (g_mali_sync_cache[i].epoch == ep &&
@@ -1603,8 +1618,8 @@ static void mali_sync_cache_inval_locked(uint64_t addr, uint64_t size, uint32_t 
             }
         }
     }
-    if (quick) vkiv_cut(&g_mali_ivs, addr, end, 0);
-    else vkiv_cut_all(&g_mali_ivs, addr, end, 0);
+    if (quick) vkiv_cut(&g_mali_ivs, addr, end, keep_vp);
+    else vkiv_cut_all(&g_mali_ivs, addr, end, keep_vp);
 }
 void vka_mali_sync_to_gpu(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;

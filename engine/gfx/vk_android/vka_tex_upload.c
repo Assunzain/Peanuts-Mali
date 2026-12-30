@@ -73,18 +73,6 @@ void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // stam
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);
     im->tf_up = g_tf_epoch;   // (texture follow: GPU writes over the storage after this one win over a later CPU write, vka_tf_reupload_ok)
     img_edges_take(im);
-    // Mali texture shadow buffer sync (ported from 3decker-NX): keep only the dirty row span coherent in DM_VK_MALI_STAGING mode.
-    if (V.mali_staging && t->mem && t->L.size) {
-        size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
-        if (sync_off < t->L.size) {
-            if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
-            if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
-            if (sync_len) {
-                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
-                else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
-            }
-        }
-    }
     if (vka_nan_on()) im->hash = mem_hash(t->mem, t->L.size);
     uint8_t *c = im->vpool ? NULL : gw_content(t->mem, t->L.size, &im->gw_seen);   // (a sparse pool's storage is read through its page table: upload_)
     if (!c && !im->vpool) c = unmapped_content(t);
@@ -131,6 +119,18 @@ int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t 
     if (r0 >= r1) r0 = 0, r1 = by;
     im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
     img_edges_take(im);
+    // Mali texture shadow buffer sync (ported from 3decker-NX): keep only the dirty row span coherent in DM_VK_MALI_STAGING mode.
+    if (V.mali_staging && t->mem && t->L.size) {
+        size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
+        if (sync_off < t->L.size) {
+            if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
+            if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
+            if (sync_len) {
+                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+                else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
+            }
+        }
+    }
     if (tbuf) { tbuf_rows_copy(im, t, cb, r0, r1, &g_rows_up); return 1; }   // tbuf (see above)
     vka_span s; if (!vka_scratch(pitch * (r1 - r0), 16, &s)) return 1;
     for (uint32_t y = r0; y < r1; y++) memcpy(s.ptr + (size_t)(y - r0) * pitch, t->mem + (size_t)y * st, pitch);
