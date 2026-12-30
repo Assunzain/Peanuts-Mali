@@ -641,7 +641,11 @@ final class AboutPage {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(PUi.dp(a, lead != null ? 12 : 4), 0, PUi.dp(a, 8), 0);
         col.addView(PUi.text(a, title, 15, R.color.pn_text, 600));
-        if (line != null && !line.isEmpty()) col.addView(PUi.small(a, line));
+        if (line != null && !line.isEmpty()) {
+            TextView sub = PUi.small(a, line);
+            if (line.indexOf('\n') >= 0) sub.setGravity(Gravity.CENTER_HORIZONTAL);
+            col.addView(sub);
+        }
         r.addView(col, PUi.weight());
         if (pill != null) {
             TextView t = PUi.text(a, pill, 11, R.color.pn_accent, 600);
@@ -658,7 +662,7 @@ final class AboutPage {
         r.addView(out, new LinearLayout.LayoutParams(PUi.dp(a, 18), PUi.dp(a, 18)));
         r.setClickable(true);
         r.setFocusable(true);
-        r.setContentDescription(title + (line == null ? "" : ", " + line) + ", opens the browser");
+        r.setContentDescription(title + (line == null ? "" : ", " + line.replace('\n', ' ')) + ", opens the browser");
         r.setOnClickListener(v -> { Haptics.play(v, Haptics.Word.TICK); open(a, url); });
         return r;
     }
