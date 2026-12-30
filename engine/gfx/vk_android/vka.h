@@ -511,6 +511,7 @@ int vka_thermal_bg(void);
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence);   // submission recording starts at this fence, including uploads not bound by a draw
 int vka_tex_bc_sync_any_pending(void);   // any GPU-written uncompressed aliases waiting for a compressed read
 int vka_tex_bc_sync_reads_pending(const int *ids, int n, vka_img *const *keep, int nkeep);   // sampled compressed textures with GPU-written uncompressed aliases waiting to be copied (keep: the open pass's colour targets, left queued)
+void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *full, uint64_t *partial, uint64_t *failures);
 void vka_tex_bc_sync_flush_reads(VkCommandBuffer cb, const int *ids, int n, vka_img *const *keep, int nkeep, const char *where);   // copy pending aliases for these compressed reads
 void vka_tex_uploads(VkCommandBuffer cb);
 VkDescriptorSet vka_bindless_set(void);

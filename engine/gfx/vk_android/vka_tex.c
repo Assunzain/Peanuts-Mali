@@ -9,6 +9,7 @@
 // tables and per-draw lookups); what they share: vka_tex_int.h
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_alias.h"
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -1147,11 +1148,25 @@ static _Atomic int g_nbc_sync;   // atomic: draws test it without g_tmu (vka_tex
 static void bc_cancel_locked(vka_img *im) {   // caller holds g_tmu: the forced free in vka_tex_drop_pool drops the queue's reference
     for (int i = 0; i < g_nbc_sync; i++) if (g_bc_sync[i].im == im) g_bc_sync[i].im = NULL;
 }
+static int mali_bc_alias_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_BC_ALIAS", 0); }
+static struct { _Atomic uint64_t cpu_calls, gpu_calls, full, partial, failures; } g_bc_alias;
+void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *full, uint64_t *partial, uint64_t *failures) {
+    if (cpu_calls) *cpu_calls = atomic_load_explicit(&g_bc_alias.cpu_calls, memory_order_relaxed);
+    if (gpu_calls) *gpu_calls = atomic_load_explicit(&g_bc_alias.gpu_calls, memory_order_relaxed);
+    if (full) *full = atomic_load_explicit(&g_bc_alias.full, memory_order_relaxed);
+    if (partial) *partial = atomic_load_explicit(&g_bc_alias.partial, memory_order_relaxed);
+    if (failures) *failures = atomic_load_explicit(&g_bc_alias.failures, memory_order_relaxed);
+}
 static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (!src || !dst || src == dst || !src->mem || src->mem != dst->mem) return 0;
-    if (compressed(&src->f) || !compressed(&dst->f) || src->f.bpb != dst->f.bpb) return 0;
-    if (src->levels != dst->levels || src->layers != dst->layers) return 0;
-    uint32_t bw = (dst->w + dst->f.bw - 1) / dst->f.bw, bh = (dst->h + dst->f.bh - 1) / dst->f.bh;
+    int alias_on = mali_bc_alias_on();
+    if (alias_on && V.bc_decode && vka_bc_is_bcn(src->d.format)) return 0;   // decoded pixels do not hold raw BCn blocks
+    int dst_bw = dst->f.bw, dst_bh = dst->f.bh, dst_bpb = dst->f.bpb;
+    if (alias_on && V.bc_decode && vka_bc_is_bcn(dst->d.format)) dst_bpb = nvn_fmt_bpb(dst->d.format, &dst_bw, &dst_bh);
+    int dst_comp = dst_bw > 1 || dst_bh > 1;
+    if (compressed(&src->f) || !dst_comp || src->f.bpb != dst_bpb) return 0;
+    if ((src->levels != dst->levels && !(src->levels < dst->levels && VKA_ENV("DM_VK_BC_ALIAS_LEVELS", 0))) || src->layers != dst->layers) return 0;
+    uint32_t bw = (dst->w + dst_bw - 1) / dst_bw, bh = (dst->h + dst_bh - 1) / dst_bh;
     return src->w == bw && src->h == bh;
 }
 // which queued BC alias writes a draw or dispatch reads (PR #824)
