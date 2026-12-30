@@ -5,7 +5,7 @@
 <h1 align="center">Peanuts Mali</h1>
 
 <p align="center">
-  <strong>ARM Mali fork of <a href="https://github.com/igawa6/peanuts-native">Peanuts Native</a></strong> · Installs side-by-side as <code>dev.nxnative.android.mali</code>
+  <strong>ARM Mali fork of <a href="https://github.com/igawa6/peanuts-native">Peanuts Native</a></strong> · Installs side-by-side as <code>dev.peanuts.mali</code>
 </p>
 
 <p align="center">
@@ -18,9 +18,7 @@
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
 </p>
 
-<div align="center">
-  <a href="https://discord.gg/r6vBWKAqCK"><img src="https://img.shields.io/badge/Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord"></a>&nbsp;<a href="https://ko-fi.com/igawa6"><img src="https://img.shields.io/badge/Support_me_on_Ko--fi-F16061?style=for-the-badge&logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
-</div>
+<div>
 
 > [!NOTE]
 > Peanuts Native is in development. The current release is on the [releases page](https://github.com/igawa6/peanuts-native/releases). It is not affiliated with Nintendo.
@@ -29,7 +27,7 @@
 
 This fork focuses on running Switch titles natively on **ARM Mali GPUs** (including stock proprietary Mali drivers without placed guest memory maps or hardware BCn support), porting selected fixes and optimizations from [`3decker-NX`](https://github.com/mamangadipra-droid/3decker-NX) and [`MaliPeanutGPT`](https://github.com/Elphari97/MaliPeanutGPT).
 
-- **App identity**: Renamed to **Peanuts Mali** with separate package ID `dev.nxnative.android.mali` so it installs side-by-side with upstream Peanuts Native without overwriting saves or shader caches.
+- **App identity**: Renamed to **Peanuts Mali** with separate package ID `dev.peanuts.mali` so it installs side-by-side with upstream Peanuts Native without overwriting saves or shader caches.
 - **Shadow/staging buffer mode (`DM_VK_MALI_STAGING`, `DM_VK_MALI_HOST_CACHED`)**: Added copy-mode shadow buffers in `vka_mem.c`, `vka_dev.c`, and `vka.h` (including `vkFlushMappedMemoryRanges` / `vkInvalidateMappedMemoryRanges` device function hooks) so stock Arm Mali drivers without placed guest maps can execute draws and dispatches (`draws_on()` updated in `vka_draw.c`).
 - **GPU-write sync & interval cache (`DM_VK_MALI_INTERVAL_CACHE`)**: Added `vka_tex_gw_sync_done()` in `vka_tex_gw.c`, called from `vka_exec.c`, and a 1024-entry direct-mapped sync cache in `vka_mali_sync_ro()`. Defaulted `DM_VK_CLASSIC_RP=1` on `VK_DRIVER_ID_ARM_PROPRIETARY`.
 - **Staging sync coverage fixes**: Closed missing `DM_VK_MALI_STAGING` sync hooks in `vka_exec.c` (`copy_bt`, `buf_copy`, `buf_fill`, `buf_update`) and `vka_draw.c` (`tbuf_view`, `tbuf_ssbo_desc`, `vkCmdDrawIndirect`, `vkCmdDrawIndexedIndirect`, `vkCmdDispatchIndirect`), and scoped `ssbo_desc()` sync size to the declared range when smaller than the segment run.
