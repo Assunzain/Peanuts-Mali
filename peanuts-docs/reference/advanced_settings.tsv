@@ -321,6 +321,7 @@ DM_VK_BANDS	developer	Graphics			text			both
 DM_VK_BAR_KEEP	developer	Diagnostics			text			both						
 DM_VK_BAR_NARROW	developer	Graphics			text			both						
 DM_VK_BAR_SCOPED	developer	Graphics			text			both						
+DM_VK_BC_ALIAS_LEVELS	developer	Graphics			text			both						
 DM_VK_BC_RT	developer	Graphics			text			both						
 DM_VK_BIGIMG_MB	developer	Diagnostics			text			both						
 DM_VK_BIND_LOG	developer	Diagnostics			text			both						
@@ -443,6 +444,7 @@ DM_VK_LRZ_TOUCH	developer	Graphics			text			both
 DM_VK_MALI_ARCH_OPT	developer	Graphics			text			both						
 DM_VK_MALI_BAR_OPT	developer	Graphics			text			both						
 DM_VK_MALI_BATCH_READBACK	developer	Graphics			text			both						
+DM_VK_MALI_BC_ALIAS	developer	Graphics			text			both						
 DM_VK_MALI_BC_BANDS	developer	Graphics			text			both						
 DM_VK_MALI_BC_DECODE	developer	Graphics			text			both						
 DM_VK_MALI_BC_MIN_PX	developer	Graphics			text			both						
