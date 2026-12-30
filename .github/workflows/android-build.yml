@@ -104,6 +104,7 @@ jobs:
         run: |
           ./gradlew \
             -PnxApp=peanuts \
+            -PnxPackage=dev.peanuts.mali \
             -PnxAppId=mali \
             -PnxLabel="Peanuts Mali" \
             -PnxVersion=1.0.1 \
@@ -137,14 +138,12 @@ jobs:
           path: app/out/peanuts-mali-signed.apk
           if-no-files-found: error
 
-
       - name: Publish signed APK release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="build-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" \
-            app/out/peanuts-mali-signed.apk \
-            --title "Peanuts Mali Build #${GITHUB_RUN_NUMBER}" \
-            --notes "Signed Peanuts Mali APK built from commit ${GITHUB_SHA} on branch ${GITHUB_REF_NAME}." \
-            --target "$GITHUB_SHA"
+          TAG="tes-signed-build-${{ github.run_number }}"
+          gh release create "$TAG" app/out/peanuts-native-signed.apk \
+            --target "${{ github.sha }}" \
+            --title "Peanuts Native TES signed build #${{ github.run_number }}" \
+            --notes "Signed release build from tes branch, commit ${{ github.sha }}. Install as an update only when the existing app has the same package ID and signing certificate."
