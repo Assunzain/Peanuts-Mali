@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Classic: copies of upstream's pn_* day set (main/res/values/colors.xml), which the theme colour lists replace. tests/test_themes.py checks that they stay equal -->
-    <color name="pn_classic_bg">#FFFFF6E0</color>
-    <color name="pn_classic_card">#FFFFFDF6</color>
-    <color name="pn_classic_card_stroke">#FFF1DFAE</color>
-    <color name="pn_classic_tint">#FFFFF0C2</color>
-    <color name="pn_classic_primary">#FFFFD43B</color>
-    <color name="pn_classic_primary_deep">#FFF2B705</color>
-    <color name="pn_classic_on_primary">#FF3B2611</color>
-    <color name="pn_classic_text">#FF3B2A1A</color>
-    <color name="pn_classic_text_2">#FF7A6347</color>
-    <color name="pn_classic_accent">#FF9A6400</color>
-    <color name="pn_classic_leaf">#FF1E5B3A</color>
-    <color name="pn_classic_on_leaf">#FFFFF6E0</color>
+    <!-- Peanuts Mali Classic theme: cool teal-cyan palette matched to the #0D4A5C / #22D3EE logo -->
+    <color name="pn_classic_bg">#FFEDF8FA</color>
+    <color name="pn_classic_card">#FFF8FEFF</color>
+    <color name="pn_classic_card_stroke">#FFC5E4EB</color>
+    <color name="pn_classic_tint">#FFD6F1F6</color>
+    <color name="pn_classic_primary">#FF22D3EE</color>
+    <color name="pn_classic_primary_deep">#FF00A8C6</color>
+    <color name="pn_classic_on_primary">#FF0B2230</color>
+    <color name="pn_classic_text">#FF0B2230</color>
+    <color name="pn_classic_text_2">#FF426370</color>
+    <color name="pn_classic_accent">#FF0D6E85</color>
+    <color name="pn_classic_leaf">#FF0D4A5C</color>
+    <color name="pn_classic_on_leaf">#FFEDF8FA</color>
     <color name="pn_classic_danger">#FFB83A12</color>
     <color name="pn_classic_danger_tint">#FFFDE3D8</color>
-    <color name="pn_classic_warn_tint">#FFFFE7B0</color>
+    <color name="pn_classic_warn_tint">#FFCFEFF6</color>
 </resources>
