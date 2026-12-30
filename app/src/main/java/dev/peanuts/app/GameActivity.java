@@ -908,7 +908,13 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         String report = Readiness.report(ReadinessActivity.header(this, (p != null ? p.name + " " : "") + id + " (start-up check)"), f, l);
         try { Files.write(new File(getExternalFilesDir(null), "readiness-" + id + ".txt").toPath(), report.getBytes(StandardCharsets.UTF_8)); } catch (IOException ignored) { /* the screen's report leaves it out */ }
         readinessDone = true;
-        List<Readiness.Check> fails = Readiness.of(l, Readiness.Status.FAIL), warns = Readiness.of(l, Readiness.Status.WARNING);
+        List<Readiness.Check> fails = new java.util.ArrayList<>(Readiness.of(l, Readiness.Status.FAIL)), warns = Readiness.of(l, Readiness.Status.WARNING);
+        // Peanuts Mali: stock ARM Mali drivers run via DM_VK_MALI_STAGING shadow buffers without placed memory maps.
+        if (dev.peanuts.ui.MaliDriver.arm(f)) {
+            fails.removeIf(c -> "ext.VK_KHR_map_memory2".equals(c.fact)
+                    || "ext.VK_EXT_map_memory_placed".equals(c.fact)
+                    || "feature.memoryMapPlaced".equals(c.fact));
+        }
         String gpu = "GPU: " + Readiness.gpu(f) + "\nMemory: " + f.get("ram_gib") + " GiB as Android reports it.";
         // The notice is short (what is missing, by name); Details has each item's sentence, the GPU and Copy report
         if (!fails.isEmpty()) {
