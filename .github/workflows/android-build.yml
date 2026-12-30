@@ -138,12 +138,3 @@ jobs:
           path: app/out/peanuts-mali-signed.apk
           if-no-files-found: error
 
-      - name: Publish signed APK release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          TAG="tes-signed-build-${{ github.run_number }}"
-          gh release create "$TAG" app/out/peanuts-mali-signed.apk \
-            --target "${{ github.sha }}" \
-            --title "Peanuts Mali TES signed build #${{ github.run_number }}" \
-            --notes "Signed release build from tes branch, commit ${{ github.sha }}. Install as an update only when the existing app has the same package ID and signing certificate."
