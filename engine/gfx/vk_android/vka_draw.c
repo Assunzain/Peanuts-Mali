@@ -8,6 +8,7 @@
 // Split from here: vka_dstate.c (the state records), vka_ndsr.c (the upscaler passes DM_VK_NDSR runs), vka_drawdiag.c (the range watch, the tex stats record tables);
 // what they share with this file is declared in vka_draw_int.h. draw_body runs its steps (draw_shaders ... draw_emit), each inlined but the cold draw_log
 #include "vka_draw_int.h"
+#include "vka_bindmemo.h"
 #include "vka_draw_range.h"   // bounded draw ranges
 #include "vka_ub_defer.h"     // coalesced inline uniform buffer updates
 static void fbl_pass_begin(void);   // feedback loops (below, beside DY)
@@ -97,9 +98,28 @@ static void ds_forget(void);   // (below)
 static void drv_memo_reset(void);
 static void rp_miss_reset(void);   // g_miss_n, below: a submission's draws start the render-area miss count again
 static void tbc_reset(void);   // (below)
+// Submission-scoped buffer descriptor cache for Mali staging (DM_VK_MALI_SW_CACHE=1, ported from 3decker-NX).
+#define SW_BUF_CACHE_N 256
+typedef struct {
+    uint64_t addr, size, sub, gw_seq;
+    uint32_t iv_gen, seg_gen, ub_seq;
+    uint8_t storage, valid;
+    VkDescriptorBufferInfo bi;
+} sw_buf_ent_t;
+static sw_buf_ent_t g_sw_buf[SW_BUF_CACHE_N];
+static uint64_t g_sw_sub = 1;
+static int g_sw_cache_on, g_sw_hash;
+static inline uint32_t sw_buf_slot(uint64_t addr, uint64_t size, uint8_t storage) {
+    if (g_sw_hash) return vkbm_slot(addr, size, storage, 1);
+    uint64_t h = (addr >> 4) ^ (addr >> 12) ^ (size * 0x9e3779b97f4a7c15ull) ^ ((uint64_t)storage * 0x517cc1b727220a95ull);
+    return (uint32_t)(h & (SW_BUF_CACHE_N - 1));
+}
 static int g_tbs_on; static uint64_t g_tbs_sub = 1;   // static texel buffers (tbuf_static): DM_VK_TBUF_STATIC as this submission read it, and the submissions recorded with it on
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot) {
     g_cb = cb; g_slot = slot % NSLOT; vka_dyn_invalidate();
+    g_sw_sub++;
+    g_sw_cache_on = V.mali_staging && VKA_ENV("DM_VK_MALI_SW_CACHE", 1);
+    { int h = VKA_ENV("DM_VK_MALI_SW_HASH_OPT", 0) != 0; if (h != g_sw_hash) { memset(g_sw_buf, 0, sizeof g_sw_buf); g_sw_hash = h; } }
     rp_miss_reset();
     vka_mali_sync_reset();
     { void vka_mem_rec_thread(void); vka_mem_rec_thread(); }   // the address lookups' cache outside TLS for the recording thread (vka_mem.c)
@@ -1033,6 +1053,17 @@ static void ubs_tick(void) {
 // A uniform buffer: bound in place when Vulkan's offset alignment allows (and no inline update is deferred over it in the open pass), else a scratch copy
 static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (!size || size > V.ub_range) size = size ? V.ub_range : 65536 < V.ub_range ? 65536 : V.ub_range;
+    uint64_t gw_seq = 0; uint32_t iv_gen = 0, seg_gen = 0; sw_buf_ent_t *ce = NULL;
+    if (g_sw_cache_on && !UB.q.n) {
+        gw_seq = vka_tex_gw_seq();
+        iv_gen = vka_mali_iv_gen();
+        seg_gen = atomic_load_explicit(&vka_seg_gen, memory_order_relaxed);
+        ce = &g_sw_buf[sw_buf_slot(addr, size, 0)];
+        if (ce->valid && ce->sub == g_sw_sub && ce->gw_seq == gw_seq && ce->iv_gen == iv_gen &&
+            ce->seg_gen == seg_gen && ce->ub_seq == UB.q.seq && !ce->storage && ce->addr == addr && ce->size == size) {
+            g_ubs_place++; *bi = ce->bi; return 1;
+        }
+    }
     VkBuffer b; VkDeviceSize o;
     uint64_t run = vka_gpu_addr_run(addr, size, &b, &o);   // resolve virtual pool UBOs
     if (UB.q.n && ub_overlaps(addr, run ? run : size)) {
@@ -1053,7 +1084,12 @@ static int ubo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
         mi = vka_ub_memo_put(&UB.q, addr, sz, oth); UB.m_span[mi] = s; UB.q.m[mi].clean = clean;
         *bi = (VkDescriptorBufferInfo){s.buf, s.off, sz}; return 1;
     }
-    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) { if (V.mali_staging && !vka_tex_gw_since(addr, run, 0)) vka_mali_sync_ro(addr, run); g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run}; return 1; }
+    if (run && !(o % V.ub_align) && !(addr % V.ub_align)) {
+        if (V.mali_staging && !vka_tex_gw_since(addr, run, 0)) vka_mali_sync_ro(addr, run);
+        g_ubs_place++; *bi = (VkDescriptorBufferInfo){b, o, run};
+        if (ce) *ce = (sw_buf_ent_t){addr, size, g_sw_sub, gw_seq, iv_gen, seg_gen, UB.q.seq, 0, 1, *bi};
+        return 1;
+    }
     g_ubs_copy++;   // DM_VK_UB_STATS
     vka_span s; if (!vka_scratch(size, V.ub_align, &s)) return 0;
     if (!cpu_read(addr, s.ptr, size)) { memset(s.ptr, 0, size); VRED_ONCE("uniform buffer at %#llx is not readable: it reads zeros", (unsigned long long)addr); }
@@ -1272,6 +1308,17 @@ uint64_t nvn_sparse_run(uint64_t addr, uint64_t len, uint64_t *physical);
 // 64 floats there: the average came out 64 times too small, the eye adaptation settled near zero and every 3D scene washed out to white. The declared size still picks
 // a virtual pool's sparse window below (want), so a buffer across several runs of physical memory binds as before
 static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
+    uint64_t gw_seq = 0; uint32_t iv_gen = 0, seg_gen = 0; sw_buf_ent_t *ce = NULL;
+    if (g_sw_cache_on) {
+        gw_seq = vka_tex_gw_seq();
+        iv_gen = vka_mali_iv_gen();
+        seg_gen = atomic_load_explicit(&vka_seg_gen, memory_order_relaxed);
+        ce = &g_sw_buf[sw_buf_slot(addr, size, 1)];
+        if (ce->valid && ce->sub == g_sw_sub && ce->gw_seq == gw_seq && ce->iv_gen == iv_gen &&
+            ce->seg_gen == seg_gen && ce->ub_seq == UB.q.seq && ce->storage == 1 && ce->addr == addr && ce->size == size) {
+            *bi = ce->bi; return 1;
+        }
+    }
     VkBuffer b; VkDeviceSize o;
     uint64_t want = size;   // the declared size: the sparse window below
     if (VKA_ENV("DM_VK_SB_UNBOUNDED", 1)) size = 0;
@@ -1284,7 +1331,9 @@ static int ssbo_desc(uint64_t addr, uint64_t size, VkDescriptorBufferInfo *bi) {
     if (run > V.sb_range) run = V.sb_range;
     uint64_t sync_sz = (want && want < run) ? want : run;
     if (V.mali_staging && sync_sz && !vka_tex_gw_since(addr, sync_sz, 0)) vka_mali_sync_ro(addr, sync_sz);
-    *bi = (VkDescriptorBufferInfo){b, o, run}; return 1;
+    *bi = (VkDescriptorBufferInfo){b, o, run};
+    if (ce) *ce = (sw_buf_ent_t){addr, want, g_sw_sub, gw_seq, iv_gen, seg_gen, UB.q.seq, 1, 1, *bi};
+    return 1;
 }
 // Driver segments (c0, c2, the push bank) and raw global memory's table, kept from the last draw of this submission that filled them: a draw whose segment holds the same
 // bytes binds the same scratch span (DM_VK_DRV_MEMO, live, default 1). Each draw used to fill a fresh 2.5 KB span per segment it reads (memset and fill into scratch, under
