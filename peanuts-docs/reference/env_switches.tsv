@@ -460,6 +460,7 @@ DM_VK_MALI_SW_CACHE	switch	`1` caches unchanged UBO/SSBO descriptor lookups and 
 DM_VK_MALI_SW_HASH_OPT	switch	`1` hashes upper address bits for the submission-scoped Mali staging buffer cache (`vkbm_slot`), reducing slot collisions on 256-byte-aligned addresses (default `0`; live)
 DM_VK_MALI_TBDR_OPT	switch	`1` enables Mali TBDR optimization predicate (`vka_mali_tbdr_opt_on()`) in `DM_VK_MALI_STAGING` mode (default `1`; live)
 DM_VK_MALI_TBUF_ATOMIC_SSBO	switch	`1` lowers texel-buffer atomics to storage-buffer atomics on Mali drivers (default `1` on Arm proprietary; restart)
+DM_VK_MALI_TEX_SHADOW_SYNC	switch	`1` syncs the dirty row span (capped at 16 MiB) of linear texture uploads to the GPU shadow buffer in `DM_VK_MALI_STAGING` mode; `0` invalidates the cached range only (default `1`; live)
 DM_VK_MALI_TRIM_CULL	switch	`1` trims the unused 1-element CullDistance member from per-vertex blocks declaring 8 ClipDistances on drivers where `maxCombinedClipAndCullDistances == 8` (default `1`; restart)
 DM_VK_MALI_UP_SYNC	switch	`1` waits for queue idle after each upload batch on Mali (diagnostic; default `0`; live)
 DM_VK_MALI_VIN_STAMP_GUARD	switch	`1` guards vertex-input stamp reuse against stale pipeline bindings on Mali drivers (default `1` on Arm proprietary; restart)
