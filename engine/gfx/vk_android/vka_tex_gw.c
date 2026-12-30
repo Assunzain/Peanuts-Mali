@@ -149,6 +149,41 @@ int vka_tex_gw_since(uint64_t addr, uint64_t n, uint64_t seq) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+// Returns 1 if any GPU write newer than since_seq overlaps [addr, addr+n) and is not yet done (3decker-NX).
+int vka_tex_gw_pending_fence(uint64_t addr, uint64_t n, uint64_t since_seq, int *need_flush, uint64_t *wait_fence) {
+    *need_flush = 0; *wait_fence = 0;
+    if (!n || !atomic_load_explicit(&g_ngw_atom, memory_order_acquire)) return 0;
+    uint64_t done = vka_done();
+    int any = 0;
+    pthread_mutex_lock(&g_tmu);
+    for (int i = g_ngw - 1; i >= 0; i--) {
+        if (g_gw[i].seq <= since_seq) break;
+        if (g_gw[i].lo < addr + n && addr < g_gw[i].hi) {
+            if (!g_gw[i].fence) { *need_flush = 1; any = 1; break; }
+            if (g_gw[i].fence > done) { if (g_gw[i].fence > *wait_fence) *wait_fence = g_gw[i].fence; any = 1; }
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    return any;
+}
+// Reconcile completed overlapping GPU writes back to the CPU view before readback in DM_VK_MALI_STAGING mode (DM_VK_MALI_READBACK_OPT).
+void vka_tex_gw_reconcile_done(uint64_t addr, uint64_t size) {
+    if (!V.mali_staging || !size || !atomic_load_explicit(&g_ngw_atom, memory_order_acquire)) return;
+    uint64_t end = (size > UINT64_MAX - addr) ? UINT64_MAX : addr + size;
+    uint64_t done = vka_done();
+    int hit = 0;
+    pthread_mutex_lock(&g_tmu);
+    const uint64_t *cand = gwix_query(GWIX_ALL, 0, addr, end);
+    for (int i = vksx_next(cand, g_ngw, 0); i >= 0; i = vksx_next(cand, g_ngw, i + 1)) {
+        const gw_t *w = &g_gw[i];
+        if (w->fence && w->fence <= done && w->lo < end && addr < w->hi) {
+            hit = 1;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_tmu);
+    if (hit) vka_mali_sync_from_gpu(addr, size);
+}
 
 // Stores through raw global memory (an address the shader loaded: dmsh_abi.h DMSH_GMEM_LOG_*) land where only the GPU knows: each draw or dispatch with such stores gets a write
 // log of its own, read once its submission is done; its pools (or, in an older ABI's page-hash log, its pages) become writes of unknown bytes, done (the images over them are
@@ -424,6 +459,7 @@ int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out) {
 // 1 = known and written to out (or, when out is NULL, known without reading), 0 = an uncompleted opaque write or a copy from a range with a pending write shows in [addr, addr + n) (newer writes do not cover all its bytes there)
 int vka_tex_gw_read(uint64_t addr, uint64_t n, void *out) {
     if (!n) return 1;
+    if (out && V.mali_staging && VKA_ENV("DM_VK_MALI_READBACK_OPT", 1)) vka_tex_gw_reconcile_done(addr, n);
     if (out) {
         if (!vka_cpu_read_gpu(addr, n, out)) dm_guest_read_mapped(out, (uintptr_t)addr, (size_t)n);   // resolve virtual pool bytes
     } else if (!vka_cpu_read_gpu(addr, n, NULL) && dm_guest_unmapped((uintptr_t)addr, n)) return 0;

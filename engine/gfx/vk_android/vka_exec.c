@@ -886,6 +886,33 @@ void gpb_finish(void) {
 void gpb_present_flush(void);
 void vka_pso_pause(int on);
 void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }
+// Mali fence/batch readback helpers (ported from 3decker-NX): prefer waiting on a single readback fence or targeted gw fence over a full queue idle.
+static VkFence g_readback_fence;
+static uint64_t g_readback_safe_seq;
+static int vka_mali_readback_need_wait(uint64_t addr, uint64_t span) {
+    if (!V.mali_staging || !span) return 0;
+    if (VKA_ENV("DM_VK_MALI_BATCH_READBACK", 1)) {
+        int need_flush = 0; uint64_t wait_fence = 0;
+        return vka_tex_gw_pending_fence(addr, span, g_readback_safe_seq, &need_flush, &wait_fence);
+    }
+    return vka_tex_gw_since(addr, span, g_readback_safe_seq);
+}
+static void vka_mali_readback_wait_cb(VkCommandBuffer cb, uint64_t seq_now) {
+    if (VKA_ENV("DM_VK_MALI_FENCE_READBACK", 1) && !vka_hung()) {
+        if (!g_readback_fence) {
+            VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            if (vk.vkCreateFence(V.dev, &fi, NULL, &g_readback_fence)) g_readback_fence = VK_NULL_HANDLE;
+        }
+        if (g_readback_fence) {
+            vk.vkResetFences(V.dev, 1, &g_readback_fence);
+            if (!vka_submit_fence(cb, 0, g_readback_fence, 0)) {
+                if (!vk.vkWaitForFences(V.dev, 1, &g_readback_fence, VK_TRUE, vka_hang_ns())) g_readback_safe_seq = seq_now;
+                return;
+            }
+        }
+    }
+    if (vka_queue_idle()) g_readback_safe_seq = seq_now;
+}
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
