@@ -311,6 +311,9 @@ void vka_mali_sync_ro(uint64_t addr, uint64_t size);
 void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size);
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size);
 void vka_mali_sync_reset(void);
+uint32_t vka_mali_iv_gen(void);
+int vka_mali_bar_opt_on(void);
+int vka_mali_tbdr_opt_on(void);
 
 // ---------- Textures (vka_tex.c, vka_tex_*.c) ----------
 typedef struct {
