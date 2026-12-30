@@ -443,6 +443,7 @@ DM_VK_MALI_BC_BANDS	switch	`=<n>` splits CPU BCn texture decode into horizontal 
 DM_VK_MALI_BC_DECODE	switch	`1` enables CPU BCn texture decode fallback on devices without hardware BC texture support (default `1` when HW BC is absent, `0` otherwise; restart)
 DM_VK_MALI_CLIP_EMU	switch	`1` enables shader clip-distance emulation on Mali drivers lacking native clip distances (default auto; restart)
 DM_VK_MALI_DIRTY_OPT	switch	`1` enables Mali dirty-tracking fast path to reduce redundant descriptor/state uploads (default `1` on Arm proprietary; restart)
+DM_VK_MALI_DRV_STAMP_GUARD	switch	`1` avoids advancing SSBO/texture/sampler/image/push-constant binding stamps when a bind repeats identical bytes, extending `DM_VK_DRV_MEMO` reuse on PanVK and Mali (default `0`; live)
 DM_VK_MALI_FAULTS	diagnostic	`1` monitors Mali `GROUP_ERROR` GPU fault lines from stdout logs (default `1` on Arm proprietary, `0` elsewhere; restart)
 DM_VK_MALI_HOST_CACHED	switch	`1` prefers `HOST_VISIBLE | HOST_CACHED` memory for `DM_VK_MALI_STAGING` shadow buffers with explicit flush/invalidate calls (default `1`, falling back to `HOST_COHERENT` if unavailable; restart)
 DM_VK_MALI_INTERVAL_CACHE	switch	`1` caches synced read-only buffer ranges per submission in `DM_VK_MALI_STAGING` copy mode to avoid redundant shadow-buffer copies and flushes (default `1`; live)

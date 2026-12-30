@@ -445,6 +445,7 @@ DM_VK_MALI_BC_BANDS	developer	Graphics			text			both
 DM_VK_MALI_BC_DECODE	developer	Graphics			text			both						
 DM_VK_MALI_CLIP_EMU	developer	Graphics			text			both						
 DM_VK_MALI_DIRTY_OPT	developer	Graphics			text			both						
+DM_VK_MALI_DRV_STAMP_GUARD	developer	Graphics			text			both						
 DM_VK_MALI_FAULTS	developer	Diagnostics			text			both						
 DM_VK_MALI_HOST_CACHED	developer	Graphics			text			both						
 DM_VK_MALI_INTERVAL_CACHE	developer	Graphics			text			both						
