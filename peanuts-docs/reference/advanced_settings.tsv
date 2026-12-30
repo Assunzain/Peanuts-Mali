@@ -450,9 +450,11 @@ DM_VK_MALI_INTERVAL_CACHE	developer	Graphics			text			both
 DM_VK_MALI_KEEP_RTVIEW	developer	Graphics			text			both						
 DM_VK_MALI_MAILBOX	developer	Graphics			text			both						
 DM_VK_MALI_NO_AFBC	developer	Graphics			text			both						
+DM_VK_MALI_POLICY	developer	Graphics			text			both						
 DM_VK_MALI_ROBUST_ACCESS	developer	Graphics			text			both						
 DM_VK_MALI_STAGING	developer	Graphics			text			both						
 DM_VK_MALI_SW_CACHE	developer	Graphics			text			both						
+DM_VK_MALI_SW_HASH_OPT	developer	Graphics			text			both						
 DM_VK_MALI_TBUF_ATOMIC_SSBO	developer	Graphics			text			both						
 DM_VK_MALI_TRIM_CULL	developer	Graphics			text			both						
 DM_VK_MALI_UP_SYNC	developer	Graphics			text			both						
