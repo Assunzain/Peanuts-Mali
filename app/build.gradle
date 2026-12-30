@@ -482,7 +482,7 @@ android {
     ndkVersion '28.2.13676358'
 
     defaultConfig {
-        applicationId nxApp ? "dev.nxnative.android.$nxAppId" : 'dev.nxnative.android'   // nxAppId
+        applicationId providers.gradleProperty('nxPackage').getOrElse(nxApp ? "dev.peanuts.$nxAppId" : 'dev.peanuts.mali')   // nxPackage / nxAppId
         resValue 'string', 'app_name', nxApp ? nxLabel : 'Peanuts Native test'
         minSdk nxMinSdk   // 31 (see nxMinSdk above)
         targetSdk 35
