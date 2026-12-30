@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: signed-apk-tes
@@ -137,3 +137,14 @@ jobs:
           path: app/out/peanuts-mali-signed.apk
           if-no-files-found: error
 
+
+      - name: Publish signed APK release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="build-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" \
+            app/out/peanuts-mali-signed.apk \
+            --title "Peanuts Mali Build #${GITHUB_RUN_NUMBER}" \
+            --notes "Signed Peanuts Mali APK built from commit ${GITHUB_SHA} on branch ${GITHUB_REF_NAME}." \
+            --target "$GITHUB_SHA"
