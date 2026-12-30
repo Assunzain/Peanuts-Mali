@@ -455,7 +455,9 @@ static int up_bc_bands(int (*dec)(int, const uint8_t *, uint8_t *, uint32_t, uin
 static void bc_decode_bands(int fmt, const uint8_t *src, uint8_t *dst, uint32_t w, uint32_t h) {
     int fail = 0;
     uint32_t bpb = fmt == 0x41 || fmt == 0x42 || fmt == 0x45 || fmt == 0x46 || fmt == 0x49 || fmt == 0x4A ? 8 : 16;
-    if (VKA_ENV("DM_VK_MALI_BC_BANDS", 1) && vka_bc_is_bcn(fmt) && up_bc_bands(vka_bc_decode, fmt, bpb, (uint32_t)vka_bc_dst_bpp(fmt), src, dst, w, h, &fail) && !fail) return;
+    int min_px = VKA_ENV("DM_VK_MALI_BC_MIN_PX", 65536);
+    if (min_px < 0) min_px = 0;
+    if (VKA_ENV("DM_VK_MALI_BC_BANDS", 1) && (uint64_t)w * (uint64_t)h >= (uint64_t)min_px && vka_bc_is_bcn(fmt) && up_bc_bands(vka_bc_decode, fmt, bpb, (uint32_t)vka_bc_dst_bpp(fmt), src, dst, w, h, &fail) && !fail) return;
     vka_bc_decode(fmt, src, dst, w, h);
 }
 // The block-linear pieces of a texture of at least DM_VK_UPLOAD_MT_MIN bytes, deswizzled in parallel into their scratch spans and copied; 0 = not taken (the serial path does it)

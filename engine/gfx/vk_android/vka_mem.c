@@ -1645,6 +1645,10 @@ void vka_mali_sync_from_gpu(uint64_t addr, uint64_t size) {
 }
 void vka_mali_sync_invalidate_range(uint64_t addr, uint64_t size) {
     if (!V.mali_staging || !size) return;
+    if (!VKA_ENV("DM_VK_MALI_RANGE_INVAL", 1)) {
+        vka_mali_sync_reset();
+        return;
+    }
     uint32_t ep = atomic_load_explicit(&g_mali_sync_epoch, memory_order_relaxed);
     atomic_fetch_add_explicit(&g_mali_iv_gen, 1, memory_order_relaxed);
     pthread_mutex_lock(&g_mali_cache_mu);
