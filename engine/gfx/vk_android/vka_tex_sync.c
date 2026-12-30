@@ -719,7 +719,41 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // image retirement
                 if (w->lo >= a + im->L.size || im->gw_seen >= w->seq || im->gpu_owned) continue;
                 if (keep && !GW_TAKES(im)) continue;
                 tex_t t = {0}; t.serial = im->serial; t.d = im->d; t.L = im->L; t.mem = (uint8_t *)im->mem;
-                if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb);
+                int row_done = 0;
+                if (V.mali_staging && VKA_ENV("DM_VK_MALI_GW_ROW_OPT", 1) && !im->vpool
+                    && (im->d.target == NVN_TEXTURE_TARGET_BUFFER || (im->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)))
+                    && im->levels <= 1 && im->layers <= 1 && im->depth <= 1 && im->f.kind < 3) {
+                    uint64_t b = a + im->L.size;
+                    size_t rlo = w->lo > a ? (size_t)(w->lo - a) : 0;
+                    size_t rhi = w->hi < b ? (size_t)(w->hi - a) : (size_t)im->L.size;
+                    size_t bx = (im->w + im->f.bw - 1) / im->f.bw;
+                    size_t pitch = bx * im->f.bpb;
+                    size_t st = (im->d.target == NVN_TEXTURE_TARGET_BUFFER) ? pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(&im->d, &im->L, pitch);
+                    uint64_t row_lo = a, row_hi = b;
+                    if (st >= pitch && pitch > 0) {
+                        uint32_t r0 = (uint32_t)(rlo / st), r1 = (uint32_t)((rhi + st - 1) / st);
+                        row_lo = a + (uint64_t)r0 * st;
+                        row_hi = a + (uint64_t)r1 * st;
+                        if (row_hi > b) row_hi = b;
+                    }
+                    int has_pend = 0;
+                    for (int p = 0; p < g_ngw; p++) {
+                        const gw_t *x = &g_gw[p];
+                        if (!x->fence || x->fence > done) {
+                            if ((x->hi > row_lo && x->lo < row_hi) || (x->hi > a && x->lo < b && x->seq <= w->seq)) {
+                                has_pend = 1;
+                                break;
+                            }
+                        }
+                    }
+                    if (!has_pend && rhi > rlo && (row_hi - row_lo) < im->L.size) {
+                        if (upload_rows_tracked(im, &t, cb, rlo, rhi)) {
+                            im->gw_seen = w->seq;
+                            row_done = 1;
+                        }
+                    }
+                }
+                if (!row_done) { if (im->track) upload_tracked(im, &t, cb); else upload_fill(im, &t, cb); }
                 g_gw_late++; if (g_gw_late <= 8 || !(g_gw_late & (g_gw_late - 1))) VLOG("textures re-uploaded after a GPU write into their storage: %llu (uploads that applied pending GPU writes: %llu; pages raw global memory stores wrote: %llu)", (unsigned long long)g_gw_late, (unsigned long long)g_gw_over, (unsigned long long)g_gml_pages);
                 if (g_gw_late <= 8) VLOG("texture serial %llu %ux%u format %#x: a GPU write into its storage (%s %#llx+%#llx) is done, re-uploaded", (unsigned long long)im->serial, im->w, im->h, im->d.format,
                                           w->kind == GW_COPY ? "copy" : w->kind == GW_FILL ? "fill" : w->kind == GW_UPDATE ? "inline update" : "store", (unsigned long long)w->lo, (unsigned long long)(w->hi - w->lo));
@@ -748,10 +782,12 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // image retirement
     int full_scan = now != seen || vnow != vseen || vid_new;   // (else the scan runs only for the images that waited for a copy-back: vka_wbfollow.h wbf_visit)
     if (full_scan || g_wbf_wait) {
         seen = now; vseen = vnow; vw_seen = vw; ve_seen = ve; g_wbf_wait = 0;
+        int prep_opt_ds = V.mali_staging && VKA_ENV("DM_VK_MALI_PREP_OPT", 1);
         for (int i = 0; i < g_nlive; i++) {
             vka_img *im = g_live[i];
             if (!wbf_visit(full_scan, im->wbf_waiting)) continue;
             im->wbf_waiting = 0;   // (set again below while it still waits)
+            if (prep_opt_ds && !im->track && !im->is_video && !im->vbind && !im->vtrack && (!vid_new || !im->mem || im->vep == ve)) continue;
             if (img_pool_dead(im)) continue;
             if (!im->is_video && im->mem && im->vep != ve) {
                 uint32_t vs = 0; im->vep = ve;
