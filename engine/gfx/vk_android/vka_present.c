@@ -95,7 +95,7 @@ void vka_guest_end_wsi(void) {
 
 // ---------- Swapchain ----------
 enum { NFRAME = 3, MAXIMG = 8, PQ = 8, PRING = 512 };
-static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkFormat g_swap_fmt; static VkExtent2D g_ext;
+static ANativeWindow *g_win; static VkSurfaceKHR g_surf; static VkSwapchainKHR g_swap; static VkPresentModeKHR g_present_mode = VK_PRESENT_MODE_FIFO_KHR; static VkFormat g_swap_fmt; static VkExtent2D g_ext;
 static VkImage g_simg[MAXIMG]; static VkSemaphore g_sdone[MAXIMG]; static uint32_t g_nimg;
 static struct { VkCommandBuffer cb; VkFence fence; VkSemaphore acq; vka_img *held; int submitted; } g_fr[NFRAME];
 static VkCommandPool g_ppool; static unsigned g_fi;
@@ -785,10 +785,20 @@ static int swap_create(void) {
     uint32_t n = caps.minImageCount < 3 ? 3 : caps.minImageCount; if (caps.maxImageCount && n > caps.maxImageCount) n = caps.maxImageCount; if (n > MAXIMG) n = MAXIMG;
     VkCompositeAlphaFlagBitsKHR ca = caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR :
                                      caps.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR ? VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR : (VkCompositeAlphaFlagBitsKHR)(caps.supportedCompositeAlpha & -caps.supportedCompositeAlpha);
+    VkPresentModeKHR pmode = VK_PRESENT_MODE_FIFO_KHR;
+    if (V.mali_staging && VKA_ENV("DM_VK_MALI_MAILBOX", 1)) {
+        uint32_t nm = 0; VkPresentModeKHR pms[16];
+        if (!vk.vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &nm, NULL) && nm) {
+            if (nm > 16) nm = 16;
+            if (!vk.vkGetPhysicalDeviceSurfacePresentModesKHR(V.pd, g_surf, &nm, pms)) {
+                for (uint32_t i = 0; i < nm; i++) if (pms[i] == VK_PRESENT_MODE_MAILBOX_KHR) { pmode = VK_PRESENT_MODE_MAILBOX_KHR; break; }
+            }
+        }
+    }
     VkSwapchainKHR old = g_swap;
     VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_surf, .minImageCount = n, .imageFormat = pick.format, .imageColorSpace = pick.colorSpace,
         .imageExtent = ext, .imageArrayLayers = 1, .imageUsage = usage, .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE,
-        .preTransform = pre, .compositeAlpha = ca, .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE, .oldSwapchain = old};
+        .preTransform = pre, .compositeAlpha = ca, .presentMode = pmode, .clipped = VK_TRUE, .oldSwapchain = old};
     if (old) { vka_queue_idle(); }
     VkSwapchainKHR sw; r = vk.vkCreateSwapchainKHR(V.dev, &ci, NULL, &sw);
     if (old) {
@@ -796,7 +806,7 @@ static int swap_create(void) {
         g_nimg = 0; vk.vkDestroySwapchainKHR(V.dev, old, NULL); g_swap = VK_NULL_HANDLE;
     }
     if (r) { VRED("vkCreateSwapchainKHR %ux%u format %d: %d", ext.width, ext.height, pick.format, r); return 0; }
-    g_swap = sw; g_swap_fmt = pick.format; g_ext = ext; g_pre = pre; g_sview_fsr = fsr_wanted();
+    g_swap = sw; g_swap_fmt = pick.format; g_ext = ext; g_pre = pre; g_present_mode = pmode; g_sview_fsr = fsr_wanted();
     g_nimg = MAXIMG; vk.vkGetSwapchainImagesKHR(V.dev, sw, &g_nimg, g_simg);
     VkSemaphoreCreateInfo sci = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     if (rot_rotates(pre) || vka_swap_rb()) rot_ready(pick.format);
@@ -811,7 +821,7 @@ static int swap_create(void) {
     if (V.display_timing && vk.vkGetRefreshCycleDurationGOOGLE) { VkRefreshCycleDurationGOOGLE rc; if (!vk.vkGetRefreshCycleDurationGOOGLE(V.dev, sw, &rc)) g_refresh_ns = rc.refreshDuration; }
     g_last_desired = 0; g_recreate = 0;
     g_refresh_n = 0;
-    VLOG("swapchain %ux%u, %u images, format %d, FIFO, transform %#x (surface %#x%s), refresh %.2f Hz%s", ext.width, ext.height, g_nimg, pick.format, pre, caps.currentTransform,
+    VLOG("swapchain %ux%u, %u images, format %d, %s, transform %#x (surface %#x%s), refresh %.2f Hz%s", ext.width, ext.height, g_nimg, pick.format, g_present_mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : "FIFO", pre, caps.currentTransform,
          rot_rotates(pre) ? ": pre-rotated" : rot_rotates(caps.currentTransform) ? ": the compositor rotates" : "", g_refresh_ns ? 1e9 / g_refresh_ns : 0.0,
          V.display_timing ? ", display timing" : "");
     return 1;
@@ -1133,7 +1143,7 @@ static int present_one(const pq_item *it) {
         } else g_last_desired = 0;
         VkPresentTimeGOOGLE pt = {(uint32_t)it->ticket, want};
         VkPresentTimesInfoGOOGLE ptv = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, .swapchainCount = 1, .pTimes = &pt};
-        VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = V.display_timing ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
+        VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .pNext = (V.display_timing && g_present_mode == VK_PRESENT_MODE_FIFO_KHR) ? &ptv : NULL, .waitSemaphoreCount = 1, .pWaitSemaphores = &g_sdone[idx], .swapchainCount = 1, .pSwapchains = &g_swap, .pImageIndices = &idx};
         // trace the original target as well as the API timestamp; a midpoint request and a missed GPU deadline are different failures.
         int trace = VKA_ENV("DM_VK_PRESENT_TRACE", 0);
         if (trace) VLOG("present trace queue id=%u at=%llu want=%llu grid=%llu panel=%llu period=%llu submit=%llu lead=%llu",
