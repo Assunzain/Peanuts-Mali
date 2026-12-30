@@ -748,6 +748,39 @@ static int rp_begin(const p_set_rt *rt, int has_rt, const p_scissor *sc, int has
     { int lrz = VKA_ENV("DM_VK_LRZ_TOUCH", 0); if ((dp || sp) && lrz) vka_lrz_touch(g_cb, s_im[8], dp && da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD, lrz); }   // Adreno LRZ (vka_tex.c)
     #undef INAREA
     #undef WHOLE
+    // Mali duplicate color attachment guard (adapted from BOTWRecompAndroid exec.c:2674-2687 via 3decker-NX).
+    // Under DM_VK_MALI_PASS_DUP_NULL=1, when two color slots alias the exact same VkImageView and only one has an active
+    // channel write mask, drop the non-written duplicate slot before beginning the pass.
+    {
+        int dup_on = VKA_ENV("DM_VK_MALI_PASS_DUP_NULL", 0) != 0;
+        int dup_diag = VKA_ENV("DM_VK_MALI_DUP_DIAG", 0) != 0;
+        static _Atomic uint64_t s_dup_log_n;
+        for (int i = 1; i < n; i++) {
+            if (!ca[i].imageView) continue;
+            for (int j = 0; j < i; j++) {
+                if (!ca[j].imageView || ca[j].imageView != ca[i].imageView) continue;
+                uint32_t mi = (d->chmask.mask >> (4 * i)) & 0xfu, mj = (d->chmask.mask >> (4 * j)) & 0xfu;
+                int drop = -1;
+                const char *act = "diag-only";
+                if (mi && mj) act = "kept-both-active";
+                else if (mi != mj) {
+                    int cand = mj ? i : j;
+                    if (dup_on) {
+                        drop = cand;
+                        ca[drop].imageView = VK_NULL_HANDLE;
+                        R.cf[drop] = VK_FORMAT_UNDEFINED;
+                        R.ckind[drop] = 0;
+                        act = "dropped";
+                    }
+                } else act = "kept-neither-active";
+                uint64_t ln = atomic_fetch_add_explicit(&s_dup_log_n, 1, memory_order_relaxed);
+                if (dup_diag ? (ln < 128) : (ln < 16))
+                    VLOG("dup_attach: pass=%llu slots=(%d,%d) chmask=%#010x m=(%#x,%#x) act=%s",
+                         (unsigned long long)vka_n_rp + 1, j, i, d->chmask.mask, mj, mi, act);
+                if (drop == i) break;
+            }
+        }
+    }
     vka_tex_feedback(fb_im, fb_lv, nfb);
     fbl_pass_begin();   // the feedback loop state set again at the pass's first draw: Turnip takes a pass out of tile memory when the state is set inside it
     VkRenderingInfo ri = {VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = R.area, .layerCount = layers, .colorAttachmentCount = (uint32_t)n, .pColorAttachments = ca,
