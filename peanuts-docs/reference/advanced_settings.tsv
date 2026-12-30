@@ -443,6 +443,7 @@ DM_VK_LRZ_TOUCH	developer	Graphics			text			both
 DM_VK_MALI_BAR_OPT	developer	Graphics			text			both						
 DM_VK_MALI_BC_BANDS	developer	Graphics			text			both						
 DM_VK_MALI_BC_DECODE	developer	Graphics			text			both						
+DM_VK_MALI_BC_MIN_PX	developer	Graphics			text			both						
 DM_VK_MALI_CLIP_EMU	developer	Graphics			text			both						
 DM_VK_MALI_DIRTY_OPT	developer	Graphics			text			both						
 DM_VK_MALI_DRV_STAMP_GUARD	developer	Graphics			text			both						
@@ -456,6 +457,7 @@ DM_VK_MALI_MAILBOX	developer	Graphics			text			both
 DM_VK_MALI_NO_AFBC	developer	Graphics			text			both						
 DM_VK_MALI_PASS_DUP_NULL	developer	Graphics			text			both						
 DM_VK_MALI_POLICY	developer	Graphics			text			both						
+DM_VK_MALI_RANGE_INVAL	developer	Graphics			text			both						
 DM_VK_MALI_ROBUST_ACCESS	developer	Graphics			text			both						
 DM_VK_MALI_STAGING	developer	Graphics			text			both						
 DM_VK_MALI_SW_CACHE	developer	Graphics			text			both						
