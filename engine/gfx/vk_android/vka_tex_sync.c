@@ -746,10 +746,22 @@ void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // image retirement
                             }
                         }
                     }
-                    if (!has_pend && rhi > rlo && (row_hi - row_lo) < im->L.size) {
-                        if (upload_rows_tracked(im, &t, cb, rlo, rhi)) {
-                            im->gw_seen = w->seq;
-                            row_done = 1;
+                    if (rhi > rlo && (row_hi - row_lo) < im->L.size) {
+                        if (!has_pend) {
+                            if (upload_rows_tracked_ovr(im, &t, cb, rlo, rhi, NULL, 0, 0, 1)) {
+                                im->gw_seen = w->seq;
+                                row_done = 1;
+                            }
+                        } else if (VKA_ENV("DM_VK_MALI_GW_ROW_OPT2", 1)) {
+                            size_t slice_off = (size_t)(row_lo - a);
+                            size_t slice_len = (size_t)(row_hi - row_lo);
+                            uint64_t new_seen = w->seq;
+                            uint8_t *ovr = gw_content_slice(t.mem, t.L.size, slice_off, slice_len, w->seq, &new_seen);
+                            if (upload_rows_tracked_ovr(im, &t, cb, rlo, rhi, ovr, slice_off, slice_len, 1)) {
+                                if (new_seen > im->gw_seen) im->gw_seen = new_seen;
+                                row_done = 1;
+                            }
+                            free(ovr);
                         }
                     }
                 }

@@ -354,6 +354,43 @@ static void gw_put(const gw_t *w, uint8_t *c, uint64_t a, uint64_t lo, uint64_t 
         memcpy(c + (lo - a), w->data + (lo - w->lo), (size_t)(hi - lo));
     }
 }
+// Slice variant of gw_content() for DM_VK_MALI_GW_ROW_OPT2 (ported from 3decker-NX): applies pending GPU writes only inside [slice_off, slice_off+slice_len). Caller holds g_tmu.
+uint8_t *gw_content_slice(const uint8_t *mem, uint64_t full_n, size_t slice_off, size_t slice_len, uint64_t w_seq, uint64_t *seen) {
+    uint64_t a = (uint64_t)(uintptr_t)mem, b = a + full_n;
+    uint64_t sa = a + slice_off, sb = sa + slice_len;
+    uint64_t done = vka_done(), cap = w_seq;
+    uint8_t *c = NULL;
+    const uint64_t *cand = gwix_query(GWIX_ALL, 0, a, b);
+    for (int i = vksx_next(cand, g_ngw, 0); i >= 0; i = vksx_next(cand, g_ngw, i + 1)) {
+        gw_t *w = &g_gw[i];
+        if (w->fence && w->fence <= done) continue;
+        if (w->hi <= a || w->lo >= b) continue;
+        if (w->hi <= sa || w->lo >= sb) {
+            if (w->seq - 1 < cap) cap = w->seq - 1;
+            continue;
+        }
+        if (w->kind == GW_OPAQUE) { if (w->seq - 1 < cap) cap = w->seq - 1; continue; }
+        if (!c) {
+            if (!(c = malloc(slice_len))) { cap = 0; break; }
+            dm_guest_read_mapped(c, (uintptr_t)sa, slice_len);
+        }
+        uint64_t lo = w->lo > sa ? w->lo : sa, hi = w->hi < sb ? w->hi : sb;
+        if (w->kind == GW_COPY) {
+            const uint64_t *before = gwix_query(GWIX_ALL, 1, w->src + (lo - w->lo), w->src + (hi - w->lo));
+            for (int j = vksx_next(before, i, 0); j >= 0; j = vksx_next(before, i, j + 1)) {
+                const gw_t *x = &g_gw[j];
+                if ((!x->fence || x->fence > done) && x->lo < w->src + (hi - w->lo) && x->hi > w->src + (lo - w->lo)) {
+                    if (w->seq - 1 < cap) cap = w->seq - 1;
+                    break;
+                }
+            }
+            if (gw_src_overwritten(i, w->src + (lo - w->lo), hi - lo, done)) { if (w->seq - 1 < cap) cap = w->seq - 1; continue; }
+        }
+        gw_put(w, c, sa, lo, hi);
+    }
+    *seen = cap;
+    return c;
+}
 int vka_tex_gw_overlay(uint64_t addr, uint64_t n, void *out) {
     if (!n || !atomic_load_explicit(&g_ngw_atom, memory_order_acquire) || !gwf_may_hit(&g_gwf, addr, n)) return 1;
     pthread_mutex_lock(&g_tmu);
