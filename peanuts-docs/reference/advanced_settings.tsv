@@ -451,6 +451,7 @@ DM_VK_MALI_DRV_STAMP_GUARD	developer	Graphics			text			both
 DM_VK_MALI_DUP_DIAG	developer	Graphics			text			both						
 DM_VK_MALI_FAULTS	developer	Diagnostics			text			both						
 DM_VK_MALI_GW_ROW_OPT	developer	Graphics			text			both						
+DM_VK_MALI_GW_ROW_OPT2	developer	Graphics			text			both						
 DM_VK_MALI_HOST_CACHED	developer	Graphics			text			both						
 DM_VK_MALI_INTERVAL_CACHE	developer	Graphics			text			both						
 DM_VK_MALI_INVAL_BSEARCH	developer	Graphics			text			both						

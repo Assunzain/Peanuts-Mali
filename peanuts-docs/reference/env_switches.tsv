@@ -449,6 +449,7 @@ DM_VK_MALI_DRV_STAMP_GUARD	switch	`1` avoids advancing SSBO/texture/sampler/imag
 DM_VK_MALI_DUP_DIAG	switch	`1` expands duplicate color-attachment logging from 16 to 128 entries (default `0`; live)
 DM_VK_MALI_FAULTS	diagnostic	`1` monitors Mali `GROUP_ERROR` GPU fault lines from stdout logs (default `1` on Arm proprietary, `0` elsewhere; restart)
 DM_VK_MALI_GW_ROW_OPT	switch	`1` re-uploads only the affected row span for completed GPU writes into linear/buffer textures without overlapping pending writes in `DM_VK_MALI_STAGING` mode (`3decker-NX`); `0` re-uploads the full texture (default `1`; live)
+DM_VK_MALI_GW_ROW_OPT2	switch	`1` applies pending GPU writes over just the affected row slice (`gw_content_slice` + `upload_rows_tracked_ovr`) when `DM_VK_MALI_GW_ROW_OPT` encounters overlapping pending writes in `DM_VK_MALI_STAGING` mode (`3decker-NX`); `0` falls back to full re-upload (default `1`; live)
 DM_VK_MALI_HOST_CACHED	switch	`1` prefers `HOST_VISIBLE | HOST_CACHED` memory for `DM_VK_MALI_STAGING` shadow buffers with explicit flush/invalidate calls (default `1`, falling back to `HOST_COHERENT` if unavailable; restart)
 DM_VK_MALI_INTERVAL_CACHE	switch	`1` caches synced read-only buffer ranges per submission in `DM_VK_MALI_STAGING` copy mode to avoid redundant shadow-buffer copies and flushes (default `1`; live)
 DM_VK_MALI_INVAL_BSEARCH	switch	`1` cuts the Mali staging sync interval list (`vka_ivlist.h`) via O(log N) binary search and skips empty cache-epoch scans (default `1`; live)
