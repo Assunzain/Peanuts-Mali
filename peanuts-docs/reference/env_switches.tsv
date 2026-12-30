@@ -446,6 +446,7 @@ DM_VK_MALI_FAULTS	diagnostic	`1` monitors Mali `GROUP_ERROR` GPU fault lines fro
 DM_VK_MALI_HOST_CACHED	switch	`1` prefers `HOST_VISIBLE | HOST_CACHED` memory for `DM_VK_MALI_STAGING` shadow buffers with explicit flush/invalidate calls (default `1`, falling back to `HOST_COHERENT` if unavailable; restart)
 DM_VK_MALI_INTERVAL_CACHE	switch	`1` caches synced read-only buffer ranges per submission in `DM_VK_MALI_STAGING` copy mode to avoid redundant shadow-buffer copies and flushes (default `1`; live)
 DM_VK_MALI_KEEP_RTVIEW	switch	`1` keeps render-target image views alive to avoid Arm erratum 3786926 churn (default `1` on Arm proprietary; restart)
+DM_VK_MALI_MAILBOX	switch	`1` prefers `VK_PRESENT_MODE_MAILBOX_KHR` over `FIFO` on Mali staging when supported by the surface, avoiding blocking `vkQueuePresentKHR` queue-lock stalls (default `1` on Mali staging, `0` forces `FIFO`; restart)
 DM_VK_MALI_NO_AFBC	switch	`1` disables AFBC on 10-bit packed or mixed-layout render targets on Arm's proprietary driver (default `1` on Arm proprietary; restart)
 DM_VK_MALI_ROBUST_ACCESS	switch	`1` enables Vulkan `robustBufferAccess` on Arm Mali / PanVK drivers when supported (default `1` on Arm proprietary, `0` on PanVK; restart)
 DM_VK_MALI_STAGING	switch	`1` enables copy-mode shadow/staging buffers for guest memory when neither placed maps nor exported fd/AHB aliases are available (default: automatic fallback when `!placed && !fd_alias`; `0` forces off; restart)
