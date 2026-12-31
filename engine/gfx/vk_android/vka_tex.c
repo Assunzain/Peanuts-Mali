@@ -1888,7 +1888,7 @@ static void linger_prune_locked(void) {
     for (int i = 0; i < g_nlinger; ) if (f > g_linger[i]->linger + LINGER_FRAMES) linger_drop_at(i); else i++;
 }
 static int linger_keep(vka_img *im, const tex_t *t) {   // the texture object's reference, kept: 1
-    static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_TEX_LINGER", 1);
+    static int on = -1; if (on < 0) { on = VKA_ENV("DM_VK_TEX_LINGER", V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 0 : 1); if (!on) VLOG("DM_VK_TEX_LINGER=0 (default on Arm proprietary Mali driver; avoids stale reused textures)"); }
     static int fresh = -1; if (fresh < 0) fresh = VKA_ENV("DM_VK_TEX_LINGER_FRESH", 1);   // an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
     uint64_t vka_frame(void);
     if (!im || !vkln_keep(on, t->mem != NULL, im->gpu_owned, im->refs, im->linger != 0, fresh, im->mode == ST_ZERO, vka_frame(), im->last_frame)) return 0;
