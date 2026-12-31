@@ -1,6 +1,7 @@
 // Texture uploads from guest storage: tracked, filled, banded and sparse uploads, the parallel upload, zero rows and the same-bytes checks
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 static uint64_t g_rows_up;   // bytes of partial row re-uploads (upload_rows_tracked)
 int mem_any(const uint8_t *p, uint64_t n) { uint64_t i = 0, v; for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); if (v) return 1; } for (; i < n; i++) if (p[i]) return 1; return 0; }
 uint64_t g_st_up[4], g_reup;
@@ -554,18 +555,38 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
             return;
         }
         int bc_dec = V.bc_decode && vka_bc_is_bcn(d->format);
+        int bc_gpu = bc_dec && vka_bc_gpu_want(d->format, w, h);
         uint32_t dbpp = bc_dec ? (uint32_t)vka_bc_dst_bpp(d->format) : 0;
         size_t dec_piece = bc_dec ? (size_t)w * h * z * dbpp : piece;
+        VkDeviceSize sc_align = bc_gpu ? vka_bc_gpu_align() : 16;
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
-            vka_span s; if (!vka_scratch(dec_piece, 16, &s)) { free(part); return; }
+            vka_span s; if (!vka_scratch(dec_piece, sc_align, &s)) { free(part); return; }
             if (bc_dec) {
-                uint8_t *tmp = malloc(piece);
-                if (!tmp) { free(part); return; }
-                if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(tmp + y * pitch, src + y * stride, pitch); }
-                else if (nvn_deswizzle(d, lv + im->base, ly, src, tmp, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(tmp); free(part); return; }
-                for (uint32_t sz = 0; sz < z; sz++)
-                    bc_decode_bands(d->format, tmp + (size_t)sz * pitch * by, s.ptr + (size_t)sz * w * h * dbpp, w, h);
-                free(tmp);
+                int gpu_ok = 0;
+                if (bc_gpu) {
+                    vka_span s_in;
+                    if (vka_scratch(piece, sc_align, &s_in)) {
+                        int dsw_bad = 0;
+                        if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(s_in.ptr + y * pitch, src + y * stride, pitch); }
+                        else if (nvn_deswizzle(d, lv + im->base, ly, src, s_in.ptr, pitch)) { dsw_bad = 1; VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); }
+                        if (dsw_bad) { free(part); return; }
+                        gpu_ok = vka_bc_gpu_dispatch(cb, d->format, s_in.buf, s_in.off, piece, s.buf, s.off, dec_piece, w, h, z, bx, by);
+                        if (!gpu_ok) {
+                            for (uint32_t sz = 0; sz < z; sz++)
+                                bc_decode_bands(d->format, s_in.ptr + (size_t)sz * pitch * by, s.ptr + (size_t)sz * w * h * dbpp, w, h);
+                            gpu_ok = 1;
+                        }
+                    }
+                }
+                if (!gpu_ok) {
+                    uint8_t *tmp = malloc(piece);
+                    if (!tmp) { free(part); return; }
+                    if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(tmp + y * pitch, src + y * stride, pitch); }
+                    else if (nvn_deswizzle(d, lv + im->base, ly, src, tmp, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(tmp); free(part); return; }
+                    for (uint32_t sz = 0; sz < z; sz++)
+                        bc_decode_bands(d->format, tmp + (size_t)sz * pitch * by, s.ptr + (size_t)sz * w * h * dbpp, w, h);
+                    free(tmp);
+                }
             } else {
                 if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(s.ptr + y * pitch, src + y * stride, pitch); }
                 else if (nvn_deswizzle(d, lv + im->base, ly, src, s.ptr, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }
