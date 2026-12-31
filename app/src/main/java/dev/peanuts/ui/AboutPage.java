@@ -111,9 +111,7 @@ final class AboutPage {
         PUi.add(info, what, 12);
         Flow buttons = new Flow(a, PUi.dp(a, 8));
         buttons.addView(PUi.button(a, "Check for updates", PUi.Kind.PRIMARY, v -> update.run()));
-        buttons.addView(PUi.button(a, "Website", PUi.Kind.TONAL, v -> open(a, AboutData.SITE)));
         buttons.addView(PUi.button(a, "GitHub", PUi.Kind.TONAL, v -> open(a, AboutData.REPO)));
-        buttons.addView(PUi.button(a, "Forgejo", PUi.Kind.TONAL, v -> open(a, AboutData.MIRROR)));
         buttons.addView(PUi.button(a, "Questions and answers", PUi.Kind.TONAL, v -> faq.run()));
         PUi.add(info, buttons, 14);
         View cracked = crackedCard(a, wide);
