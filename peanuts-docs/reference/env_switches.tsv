@@ -445,6 +445,7 @@ DM_VK_MALI_BATCH_READBACK	switch	`1` checks targeted pending GPU-write fences (`
 DM_VK_MALI_BC_ALIAS	switch	`1` enables Mali BCn alias matching guards for CPU-decoded BCn textures and `vka_bc_alias.h` helpers in `DM_VK_MALI_STAGING` mode (`3decker-NX`); `0` disables them (default `0`; live)
 DM_VK_MALI_BC_BANDS	switch	`=<n>` splits CPU BCn texture decode into horizontal bands for parallel decoding on Mali devices (default auto; restart)
 DM_VK_MALI_BC_DECODE	switch	`1` enables CPU BCn texture decode fallback on devices without hardware BC texture support (default `1` when HW BC is absent, `0` otherwise; restart)
+DM_VK_MALI_BC_GPU	switch	`1` decodes BC1-BC7 textures on the Mali GPU via compute shaders (Granite `bcn_spv/`, with `VkDescriptorPool` fallback when `VK_KHR_push_descriptor` is absent); `0` uses CPU BCn decode (default `0`; live)
 DM_VK_MALI_BC_MIN_PX	switch	Minimum pixel count (`w * h`) for splitting CPU BCn decode across worker bands (`DM_VK_MALI_BC_BANDS`); smaller textures and mip levels decode inline (default `65536`; live)
 DM_VK_MALI_CLIP_EMU	switch	`1` enables shader clip-distance emulation on Mali drivers lacking native clip distances (default auto; restart)
 DM_VK_MALI_DIRTY_OPT	switch	`1` enables Mali dirty-tracking fast path to reduce redundant descriptor/state uploads (default `1` on Arm proprietary; restart)
