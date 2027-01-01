@@ -1832,6 +1832,8 @@ void vka_tex_drop(vka_img *im) {
     unref_locked(im);
     pthread_mutex_unlock(&g_tmu);
 }
+void vka_tex_hold_recorded(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->rec_holds++; pthread_mutex_unlock(&g_tmu); } }
+void vka_tex_drop_recorded(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); if (im->rec_holds) im->rec_holds--; pthread_mutex_unlock(&g_tmu); vka_tex_drop(im); } }
 vka_img *vka_tex_ref(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->refs++; im->holds++; im->last_fence = vka_fence_last(); pthread_mutex_unlock(&g_tmu); } return im; }
 void vka_tex_drop_pool(const void *pool) {
     if (!pool) return;
