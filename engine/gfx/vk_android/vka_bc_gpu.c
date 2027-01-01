@@ -5,6 +5,7 @@
 #if defined(__ANDROID__)
 #include "vka.h"
 #include "vka_bc_gpu.h"
+#include "vka_bc1alpha.h"
 #include "bcn_spv/s3tc_spv.h"
 #include "bcn_spv/rgtc_spv.h"
 #include "bcn_spv/bc6_spv.h"
@@ -235,7 +236,7 @@ int vka_bc_gpu_dispatch(VkCommandBuffer cb, int nvn_format,
                         uint32_t width, uint32_t height, uint32_t depth,
                         uint32_t row_blocks, uint32_t slice_rows) {
     int pipe_idx = -1;
-    int vk_fmt = nvn_to_vk_bcn(nvn_format, &pipe_idx);
+    int vk_fmt = nvn_to_vk_bcn(bc1a_fmt(nvn_format, bc1a_on()), &pipe_idx);
     if (!cb || vk_fmt == VK_FORMAT_UNDEFINED || !width || !height || !depth) return 0;
     if (!vka_bc_gpu_init()) return 0;
 

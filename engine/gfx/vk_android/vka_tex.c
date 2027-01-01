@@ -10,6 +10,8 @@
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
 #include "vka_bc_alias.h"
+#include "vka_bc1alpha.h"
+#include <sys/mman.h>
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -1303,6 +1305,18 @@ void vka_tex_bc_sync_queue_full(vka_img *im) {
     pthread_mutex_unlock(&g_tmu);
 }
 
+// Readahead texture storage before the first upload; sparse pools are deliberately excluded.
+static void tex_read_ahead(const tex_t *t, uint64_t from) {
+    if (!t->mem || from >= t->L.size || (t->pool && pool_sparse(t->pool)) || !VKA_ENV("DM_VK_TEX_WILLNEED", 1)) return;
+    const uintptr_t pg = 4096, piece = 128u << 10;
+    uintptr_t lo = ((uintptr_t)t->mem + from) & ~(pg - 1);
+    uintptr_t hi = ((uintptr_t)t->mem + t->L.size + pg - 1) & ~(pg - 1);
+    while (lo < hi) {
+        uintptr_t n = hi - lo < piece ? hi - lo : piece;
+        (void)madvise((void *)lo, n, MADV_WILLNEED);
+        lo += n;
+    }
+}
 static int first_mode(const tex_t *t, const vka_fmt *f, int cpu, int rule_cpu) {
     int samples = t->d.samples > 1 ? t->d.samples : 1, vpool = t->pool && pool_sparse(t->pool);
     uint64_t seen; uint8_t *c = samples == 1 && t->mem && !vpool ? gw_content(t->mem, t->L.size, &seen) : NULL;   // the content the mode's "holds data" checks look at
@@ -1737,6 +1751,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             linger_prune_locked();   // lingering images past their frames go (linger_keep)
             vka_tex_prune_locked();
             int cw = cpuw_take(t->serial, 0), tfcw = vksm_del(&g_tfcpuw, t->serial);   // (tfcw: the follow rule's flush mark put it in g_cpuw)
+            tex_read_ahead(t, 0);
             mode = first_mode(t, &f, cw, tfcw);
             tf_new = mode == ST_TRACK && g_tf_rule;   // (the rule alone tracks it: vka_tf_takes)
             soft = !base && soft_want(t, &f, mode);
