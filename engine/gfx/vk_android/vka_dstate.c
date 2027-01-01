@@ -4,7 +4,10 @@
 #include "vka_bindmemo.h"
 static int vin_guard(void) { return VKA_ENV("DM_VK_MALI_VIN_STAMP_GUARD", 0) != 0; }
 // DM_VK_MALI_DRV_STAMP_GUARD (MaliPeanutGPT 598423e7 via 3decker-NX): keep binding stamps when a bind repeats what is already bound.
-static int drv_stamp_guard(void) { return VKA_ENV("DM_VK_MALI_DRV_STAMP_GUARD", 0) != 0; }
+static int drv_stamp_guard(void) {
+    int def = (V.driver_id == VK_DRIVER_ID_MESA_PANVK || V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY) ? 1 : 0;
+    return VKA_ENV("DM_VK_MALI_DRV_STAMP_GUARD", def) != 0;
+}
 #include "../nvn/nvn_vprange.h"   // the viewport range of a VIEWPORTS or VP_SWIZZLE record (vka_state_op)
 #include "vka_bindprog.h"   // the stages a BindProgram record replaces (vka_state_op)
 #include "../../host/plat/plat.h"

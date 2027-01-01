@@ -55,3 +55,16 @@ Tested on RedMagic 11 Pro with PR #723 (`bbe108ab2c1c9d5fbd1e87171a852ee9abe8185
 - Storage image use of display and colour textures without the NVN image flag, storage writes from graphics shaders and samplers whose texture and sampler words come from two uniform buffers needed switches there. The display textures: see the flicker above. The other two are not checked.
 - The movies hand over a native texture with a capacity of 0; `hle_movie.c` takes that since this import.
 - The game's `.xxx` packages are Oodle-compressed: the preparation decodes them on the phone, and 76,865 shaders make it long.
+
+## Peanuts Mali Verified Notes (Dimensity 7300 / Mali-G615 MC2)
+
+- **Recommended driver:** `PanVK_faux123_universal_v2.1.0-beta-19` (clean rendering, `~400-500 MiB` image memory, `23.9-25.5` active median FPS, `31.4-33.0` peak FPS, `GPU busy p50 ~31.7-32.6 ms`).
+- **Automatic defaults enabled in `game.tsv`:**
+  - `baseline 2` (`DM_VK_IMG_DEAD=1`, prevents LMK/OOM growth from superseded GPU-written images).
+  - `pool_giveback async` (`DM_VK_GIVEBACK_ASYNC=1`, cuts in-fight pool give-back pauses from `2.7-5.1 s` to `26-104 ms`).
+  - `option.DM_VK_IMG_UPGRADE_HELD=on`, `pso_async=off`, `option.DM_NET_CLOCK=on`.
+- **Mali/PanVK engine default (`vka_dstate.c`):** `DM_VK_MALI_DRV_STAMP_GUARD` defaults to `1` on PanVK and Arm proprietary Mali drivers (raises `DM_VK_DRV_STAMP` reuse from `0%` to `100%` of rebinds and lowers push-descriptor time).
+- **Avoid on MK11:**
+  - `DM_VK_DEFER_FREE=1` worsened pool-placement/fence stalls on 7.3 GiB RAM (`38.4 s` transition spike); leave it at `0`.
+  - `DM_VK_MALI_BC_GPU=1` with `DM_VK_IMG_GPU_ONCE=0` pins GPU-decoded BC textures on `malisx2` (`5,834` images / `1,040 MiB`) and triggers Android OOM.
+- **Known driver/game limits:** `malisx2 0.8.1` runs fast (`25.8` active median / `31.5` peak FPS at `0.75x`) but shows random colored pixel dashes on dark menus on Mali-G615 (see `bmdhacks/malisx2#121`). Brief jagged edges during fast motion or taunts are caused by MK11's dynamic resolution (`1024x576` / `864x488`) + TAA disocclusion.

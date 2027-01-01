@@ -30,6 +30,22 @@ app_pool	0xCD500000
 sys_resource	0x0
 depth_mode	zero
 
+# ---- Graphics ----
+# Tested on Dimensity 7300 / Mali-G615 MC2 (PanVK v2.1.0-beta-19):
+# baseline 2 enables DM_VK_IMG_DEAD=1 (keeps live images at ~400-597 MiB instead of 2.1 GiB+ LMK kills)
+# and DM_VK_TEX_LINGER_FRESH=1 / DM_VK_IMG_DECL_REMAKE=1.
+baseline	2
+# Async pool give-backs cut in-fight give-back stalls from 2.7-5.1 s down to 26-104 ms.
+pool_giveback	async
+# 3decker-NX profile options verified on device:
+option	DM_VK_IMG_UPGRADE_HELD	Screen image fix	For a flickering picture: keeps what the game draws into its screen images from a compute shader. On by default for this game. Restart the game to apply.	restart
+recommend	any	option.DM_VK_IMG_UPGRADE_HELD=on
+recommend	any	pso_async=off
+
+# ---- Clock ----
+option	DM_NET_CLOCK	Clock answer without internet	For a game that stays on "Updating Game Data...": the game gets the phone's time when it asks for the internet clock. On by default for this game. Restart the game to apply.	restart
+recommend	any	option.DM_NET_CLOCK=on
+
 # ---- Shader split ----
 shader_groups	/Asset/=asset /Movies/=movies /MKScript/=mkscript /Localization/=localization /Config/=config /misc/=misc /Server/=server
 shader_note	Mortal Kombat 11 shaders
