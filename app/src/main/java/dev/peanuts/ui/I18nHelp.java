@@ -231,6 +231,10 @@ public final class I18nHelp {
 
         // SetupPage
         NOTES.put("Setting up Peanuts Native", "Menyiapkan Peanuts Mali");
+        NOTES.put("WELCOME", "SELAMAT DATANG");
+        NOTES.put("Set up", "Mulai");
+        NOTES.put("Your own Switch games, built specifically for your Mali device. Five short steps: file access, your keys, your firmware, your games and their updates.",
+                "Game Switch kamu sendiri, dibuat khusus untuk perangkat Mali kamu. Lima langkah singkat: akses file, keys, firmware, folder game, dan pembaruannya.");
         NOTES.put("Keys, firmware and folders stay on this device.",
                 "Keys, firmware, dan folder tetap tersimpan di perangkat ini.");
         NOTES.put("Android opens its page for this app: turn the switch on, then come back here.",
