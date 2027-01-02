@@ -177,6 +177,42 @@ public final class I18nHelp {
         NOTES.put("Advanced switches", "Switch lanjutan");
         NOTES.put("Close matches", "Hasil mirip");
         NOTES.put("16:9 (as shipped)", "16:9 (bawaan)");
+
+        // GameAreas descriptions & subtitles (per-game pages)
+        NOTES.put("How the game is drawn and how fast it runs. What is not set here follows Settings.",
+                "Bagaimana game digambar dan seberapa cepat berjalan. Yang tidak diatur di sini mengikuti Pengaturan.");
+        NOTES.put("Cheats and mods you added from this device. A cheat works at once in the game, a mod from its next start.",
+                "Cheats dan mods yang kamu tambahkan dari perangkat ini. Cheat langsung aktif, mod berlaku saat mulai ulang.");
+        NOTES.put("The game's saves: back one up, bring one back, or give it to another user.",
+                "Save game: cadangkan, pulihkan, atau salin ke pengguna lain.");
+        NOTES.put("The game's own switches and its language. Most apply from the next start.",
+                "Pengaturan khusus game dan bahasanya. Sebagian besar berlaku saat mulai ulang.");
+        NOTES.put("Rumble, buttons and motion for this game. What is not set here follows Settings.",
+                "Getaran, tombol, dan gerak khusus game ini. Yang tidak diatur mengikuti Pengaturan.");
+        NOTES.put("Your amiibo and every one this game uses: what each does here, the game's data on it, and Import.",
+                "Daftar amiibo milikmu dan yang didukung game ini, data di dalamnya, serta tombol Impor.");
+        NOTES.put("The second screen's page made for this game, and what that screen shows while it runs.",
+                "Halaman companion layar kedua khusus game ini dan tampilannya saat bermain.");
+        NOTES.put("Makes the game from your files: the base, its update and DLC, where it goes and how long it takes.",
+                "Membuat build game dari file milikmu (base, update, DLC), lokasi simpan, dan estimasi waktu.");
+        NOTES.put("The game's files, its pack, its folders and its shortcut.",
+                "File game, pack, folder, dan pintasan layar utama.");
+        NOTES.put("Your play time, the newest log for a bug report, and the game's details.",
+                "Waktu bermain, log terbaru untuk laporan bug, dan detail game.");
+        NOTES.put("Everything about playing this game over the internet: online play with Nextendo, who plays, and why it may be off.",
+                "Semua pengaturan main online lewat internet dengan Nextendo, daftar pemain, dan statusnya.");
+        NOTES.put("For testing and troubleshooting. Each switch starts at Auto.",
+                "Untuk pengujian dan pemecahan masalah. Semua switch dimulai pada Auto.");
+
+        // GameAreas & extra dialog/settings subtitles
+        NOTES.put("Atmosphère, Eden or Ryujinx cheats for this game's build: a .txt, a .zip or a folder",
+                "Cheats Atmosphère, Eden, atau Ryujinx untuk build game ini (.txt, .zip, atau folder)");
+        NOTES.put("These are kept when the app is updated. Picking a folder never moves, copies or deletes anything without asking.",
+                "Pengaturan ini tetap tersimpan saat aplikasi diperbarui. Memilih folder tidak memindah, menyalin, atau menghapus file tanpa izin.");
+        NOTES.put("Use the same Internet setting as the PC host. A room code is required when this is on.",
+                "Gunakan pengaturan internet yang sama dengan PC host. Kode room diperlukan jika aktif.");
+        NOTES.put("Saved for next time, including when Link Play is off. Applies at the game's next start. In the game: PC > Link Play > Local connection > Visit.",
+                "Disimpan untuk pembukaan berikutnya, termasuk saat Link Play mati. Di dalam game: PC > Link Play > Local connection > Visit.");
     }
 
     public static String text(String title, String fallback) {

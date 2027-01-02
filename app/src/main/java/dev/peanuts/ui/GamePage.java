@@ -1333,7 +1333,7 @@ public final class GamePage {
         Got g = got;
         GameAreas.Area ar = GameAreas.area(key);
         if (f == null || g == null || ar == null) return;
-        BottomScreen.Explain e = start("area:" + key + (key.equals(area) ? ":in" : ""), ar.icon, ar.label, f.name, ar.line);
+        BottomScreen.Explain e = start("area:" + key + (key.equals(area) ? ":in" : ""), ar.icon, ar.label, f.name, I18nHelp.note(ar.line).toString());
         e.rows = g.listed(key);
         if (e.rows.isEmpty()) e.rows.add(new CharSequence[] {ar.label, g.line(key)});
         e.keys = key.equals(area) ? keys(playKeyIf(), new String[] {"B", "Back"}, new String[] {"L", ""}, new String[] {"R", "Areas"})
