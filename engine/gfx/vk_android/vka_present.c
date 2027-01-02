@@ -637,9 +637,9 @@ static int fxaa_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
     if (vka_present_origin_ll()) { uv[1] = (cy + ch) / th; uv[3] = -uv[3]; }
     uint32_t pc[20]; memcpy(&pc[0], m, sizeof m);
     static const float fxaa_presets[3][4] = {
-        {4.0f, 1.0f / 12.0f, 0.0625f, 0.166f},
-        {8.0f, 1.0f / 8.0f, 0.0312f, 0.125f},
-        {12.0f, 1.0f / 6.0f, 0.0156f, 0.063f},
+        {4.0f, 0.35f, 0.0625f, 0.166f},
+        {8.0f, 0.65f, 0.0312f, 0.125f},
+        {12.0f, 0.90f, 0.0156f, 0.063f},
     };
     const float *fp_ = fxaa_presets[fxaa_mode() - 1];
     float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, fp_[0], fp_[1], fp_[2], fp_[3]};
