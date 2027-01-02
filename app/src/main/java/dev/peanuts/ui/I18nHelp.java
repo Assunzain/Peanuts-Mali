@@ -290,6 +290,13 @@ public final class I18nHelp {
                 "Nyala: musik atau video tetap berputar bersamaan saat bermain game.");
         NOTES.put("On: messages for testers and the in-game menu's tool words show. Tap to turn them off.",
                 "Nyala: pesan teknis tester dan istilah tool di menu in-game ditampilkan. Ketuk untuk mematikan.");
+        // Mod kits sheet (2593271.jpg)
+        NOTES.put("A mod kit converts a whole mod, such as CTGP Deluxe, for your version of the game. The app brings mod kits. Newer versions are downloaded only when you allow it, and an installed mod changes only when you update it in the game's Mods & Cheats.",
+                "Mod kit mengonversi keseluruhan mod (seperti CTGP Deluxe) agar cocok dengan versi game kamu. Versi terbaru hanya diunduh jika kamu mengizinkannya, dan mod yang terpasang hanya berubah saat kamu memperbaruinya di menu Mods & Cheats.");
+        NOTES.put("Check now", "Cek sekarang");
+        NOTES.put("Use a kit file…", "Gunakan file kit…");
+        NOTES.put("Use a kit file...", "Gunakan file kit...");
+        NOTES.put("A mod kit downloaded on another device", "Mod kit yang diunduh di perangkat lain");
         NOTES.put("Your own Switch games, built specifically for your Mali device. Five short steps: file access, your keys, your firmware, your games and their updates.",
                 "Game Switch kamu sendiri, dibuat khusus untuk perangkat Mali kamu. Lima langkah singkat: akses file, keys, firmware, folder game, dan pembaruannya.");
         NOTES.put("Keys, firmware and folders stay on this device.",
@@ -704,6 +711,9 @@ public final class I18nHelp {
         if (s.matches("Ready \\d+")) return "Siap " + s.substring(6);
         if (s.matches("Building \\d+")) return "Membangun " + s.substring(9);
         if (s.matches("Build needed \\d+")) return "Perlu build " + s.substring(13);
+        if (s.startsWith("Download mod kits") && s.contains("nothing is downloaded")) {
+            return "Unduh mod kits  |  Dari rilis Peanuts Mali di GitHub. Mati, tidak ada yang diunduh";
+        }
         return null;
     }
 }
