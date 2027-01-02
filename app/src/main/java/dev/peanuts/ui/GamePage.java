@@ -193,6 +193,7 @@ public final class GamePage {
         for (GameAreas.Area ar : GameAreas.ALL) if (got.has(ar.key)) shown.add(ar.key);
         if (area != null && !shown.contains(area)) area = null;
         if (!GameAreas.MODS.equals(area)) dev.peanuts.mods.CheatsPage.leaveArea();
+        SettingsPage.resetAnimations(content);
         content.removeAllViews();
         Pane p = new Pane(a);
         p.setOrientation(LinearLayout.VERTICAL);
@@ -211,6 +212,7 @@ public final class GamePage {
         watchFocus(a);
         boolean enter = entering;
         entering = false;
+        SettingsPage.redrawAfterSwap(content);
         if (enter) Motion.enterPage(p, area == null ? 0 : 1);
         String from = cameFrom;
         cameFrom = null;
