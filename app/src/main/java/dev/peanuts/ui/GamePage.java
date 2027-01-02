@@ -206,6 +206,8 @@ public final class GamePage {
             if (!wide) phoneTop(a, p, f);
             hub(a, p, got, f, wide);
         } else areaPage(a, p, got, f, area, wide);
+        I18n.init(a);
+        I18nHelp.translateTree(p);
         watchFocus(a);
         boolean enter = entering;
         entering = false;
