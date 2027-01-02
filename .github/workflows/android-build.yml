@@ -103,6 +103,16 @@ jobs:
           "$NDK_BIN/llvm-strip" --strip-debug "$OUT"
           ls -lh "$OUT"
 
+      - name: Compile FXAA present shader (vka_present_fxaa.h)
+        run: |
+          GLSLC="$ANDROID_NDK_HOME/shader-tools/linux-x86_64/glslc"
+          if [ -x "$GLSLC" ] && [ -f engine/gfx/vk_android/fxaa/fxaa_present.frag ]; then
+            chmod +x engine/gfx/vk_android/fxaa/build_spirv.sh
+            ./engine/gfx/vk_android/fxaa/build_spirv.sh "$GLSLC"
+          else
+            echo "::warning::glslc or fxaa_present.frag not found; building without FXAA shader"
+          fi
+
       - name: Make Gradle wrapper executable
         working-directory: app
         run: chmod +x ./gradlew
