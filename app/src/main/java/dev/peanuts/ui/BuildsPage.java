@@ -200,6 +200,7 @@ public final class BuildsPage {
         if (NOW.equals(tab)) now(a, c); else history(a, c);
         Haptics.watch(c);
         for (View v : keyed) v.setOnKeyListener(KEYS);
+        I18nHelp.translateTree(c);
         String target = keep != null ? keep : focusOn;
         focusOn = null;
         c.post(() -> {
