@@ -588,6 +588,64 @@ static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
 }
 
 
+
+ 
+// ---------- FXAA: single-pass luma anti-aliasing into the letterbox ----------
+static int fxaa_wanted(void) { return VKA_HAVE_FXAA && VKA_ENV("DM_VK_PRESENT_FXAA", 0) != 0; }
+#if VKA_HAVE_FXAA
+static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp; } g_fxp;
+static int fxaa_ready(VkFormat fmt) {
+    if (g_fxp.state > 0 && g_fxp.fmt == fmt) return 1;
+    if (g_fxp.state < 0) return 0;
+    if (!g_fxp.state) {
+        if (!rk_load()) { g_fxp.state = -1; return 0; }
+        VkDescriptorSetLayoutBinding b = {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo dl = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, .bindingCount = 1, .pBindings = &b};
+        VkPushConstantRange pc = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 20 * sizeof(uint32_t)};
+        VkDescriptorPoolSize ps = {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, NFRAME};
+        VkDescriptorPoolCreateInfo pi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, .maxSets = NFRAME, .poolSizeCount = 1, .pPoolSizes = &ps};
+        VkSamplerCreateInfo si = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+                                  .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .maxLod = 0.25f};
+        VkResult r = vk.vkCreateDescriptorSetLayout(V.dev, &dl, NULL, &g_fxp.dsl);
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1, .pSetLayouts = &g_fxp.dsl, .pushConstantRangeCount = 1, .pPushConstantRanges = &pc};
+        if (!r) r = rk.vkCreatePipelineLayout(V.dev, &li, NULL, &g_fxp.lay);
+        if (!r) r = vk.vkCreateDescriptorPool(V.dev, &pi, NULL, &g_fxp.pool);
+        VkDescriptorSetLayout dsls[NFRAME]; for (int i = 0; i < NFRAME; i++) dsls[i] = g_fxp.dsl;
+        VkDescriptorSetAllocateInfo ai = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO, .descriptorPool = g_fxp.pool, .descriptorSetCount = NFRAME, .pSetLayouts = dsls};
+        if (!r) r = vk.vkAllocateDescriptorSets(V.dev, &ai, g_fxp.set);
+        if (!r) r = vk.vkCreateSampler(V.dev, &si, NULL, &g_fxp.samp);
+        if (r) { VRED("FXAA: descriptor set, layout or sampler: %d", r); g_fxp.state = -1; return 0; }
+    }
+    if (g_fxp.pipe) { vka_queue_idle(); rk.vkDestroyPipeline(V.dev, g_fxp.pipe, NULL); g_fxp.pipe = VK_NULL_HANDLE; }
+    if (!(g_fxp.pipe = fsr_pipe_lay(vka_fxaa_present_frag, sizeof vka_fxaa_present_frag, fmt, g_fxp.lay, "FXAA"))) { g_fxp.state = -1; VRED("FXAA: no pipeline"); return 0; }
+    g_fxp.state = 1; g_fxp.fmt = fmt;
+    VLOG("FXAA present anti-aliasing on (DM_VK_PRESENT_FXAA=1)");
+    return 1;
+}
+static int fxaa_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh) {
+    static const VkComponentMapping swz_rb = {.r = VK_COMPONENT_SWIZZLE_B, .g = VK_COMPONENT_SWIZZLE_G, .b = VK_COMPONENT_SWIZZLE_R, .a = VK_COMPONENT_SWIZZLE_A};
+    VkImageView src = vka_view(im, g_pfmt ? g_pfmt : raw_unorm_twin(im->f.vk), VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, vka_swap_rb() ? &swz_rb : NULL);
+    if (!src) { VRED_ONCE("FXAA: window texture serial %llu (format %#x) has no view to sample: skipped", (unsigned long long)im->serial, im->d.format); return 0; }
+    vka_barrier(cb);
+    VkDescriptorImageInfo ii = {g_fxp.samp, src, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_fxp.set[k], .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = &ii};
+    vk.vkUpdateDescriptorSets(V.dev, 1, &w, 0, NULL);
+    int m[6]; VkViewport v; letterbox_turn(dx, dy, dw, dh, &v, m);
+    float tw = (float)im->w, th = (float)im->h, uv[4] = {cx / tw, cy / th, cw / tw, ch / th};
+    if (vka_present_origin_ll()) { uv[1] = (cy + ch) / th; uv[3] = -uv[3]; }
+    uint32_t pc[20]; memcpy(&pc[0], m, sizeof m);
+    float p[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, 0, 0, 0, 0};
+    memcpy(&pc[6], p, sizeof p);
+    onepass_draw(cb, idx, g_fxp.pipe, g_fxp.lay, g_fxp.set[k], pc, sizeof pc, &v);
+    return 1;
+}
+#else
+static int fxaa_ready(VkFormat fmt) { (void)fmt; return 0; }
+static int fxaa_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh) {
+    (void)cb; (void)k; (void)idx; (void)im; (void)cx; (void)cy; (void)cw; (void)ch; (void)dx; (void)dy; (void)dw; (void)dh; return 0;
+}
+#endif
+
 // ---------- The launcher's overlay, drawn into the swapchain image ----------
 // The launcher draws the overlay's text blocks (build tag, frame rate and the other items: Overlay.java) into bitmaps and hands them over (nxhost_overlay_set); each present
 // draws them over the picture, in their corners, with the rotated copy's shaders and a premultiplied blend (ovl_draw). As Android views over the SurfaceView they made the
@@ -1027,7 +1085,11 @@ static int present_one(const pq_item *it) {
                && (dw > cw || dh > ch) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
     if (!crt && sgsr_wanted() && im && !sgsr && (dw > cw || dh > ch) && !g_sgsr_failed) { static int told; if (!told++) VLOG("SGSR 1 wanted but not used: picture %dx%d -> %dx%d, usage %#x, linear filter %d, attachment view %d", cw, ch, dw, dh,
                                                                                 (unsigned)im->usage, (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) != 0, g_sview[idx] != VK_NULL_HANDLE); }
+    int fxaa = !crt && fxaa_wanted() && im && im->inited && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->f.kind == 0 && im->samples == 1 && (im->usage & VK_IMAGE_USAGE_SAMPLED_BIT)
+               && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) && g_sview[idx];
     if (crt && crt_ready(g_swap_fmt) && crt_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
+        blit = -1;
+    } else if (fxaa && fxaa_ready(g_swap_fmt) && fxaa_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
         blit = -1;
     } else if (sgsr && sgsr_ready(g_swap_fmt) && sgsr_copy(cb, k, idx, im, cx, cy, cw, ch, dx, dy, dw, dh)) {
         blit = -1;
