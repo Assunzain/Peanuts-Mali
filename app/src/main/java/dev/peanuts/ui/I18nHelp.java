@@ -213,6 +213,58 @@ public final class I18nHelp {
                 "Gunakan pengaturan internet yang sama dengan PC host. Kode room diperlukan jika aktif.");
         NOTES.put("Saved for next time, including when Link Play is off. Applies at the game's next start. In the game: PC > Link Play > Local connection > Visit.",
                 "Disimpan untuk pembukaan berikutnya, termasuk saat Link Play mati. Di dalam game: PC > Link Play > Local connection > Visit.");
+
+        // AboutPage
+        NOTES.put("Overview", "Ringkasan");
+        NOTES.put("Games", "Game");
+        NOTES.put("Credits", "Kredit");
+        NOTES.put("Licenses", "Lisensi");
+        NOTES.put("Made by", "Dibuat oleh");
+        NOTES.put("Contributors", "Kontributor");
+        NOTES.put("Everyone on GitHub", "Semua kontributor di GitHub");
+        NOTES.put("Thanks to everyone who tested a game on their device and wrote what they saw.",
+                "Terima kasih untuk semua yang telah menguji game di perangkat mereka dan melaporkan hasilnya.");
+        NOTES.put("Built on", "Dibangun di atas");
+        NOTES.put("In this app", "Di aplikasi ini");
+        NOTES.put("Signed build kits", "Build kit bertanda tangan");
+        NOTES.put("The list of games is not in this build.", "Daftar game tidak tersedia di build ini.");
+
+        // SetupPage
+        NOTES.put("Setting up Peanuts Native", "Menyiapkan Peanuts Mali");
+        NOTES.put("Keys, firmware and folders stay on this device.",
+                "Keys, firmware, dan folder tetap tersimpan di perangkat ini.");
+        NOTES.put("Android opens its page for this app: turn the switch on, then come back here.",
+                "Android akan membuka halaman izin aplikasi: aktifkan sakelar, lalu kembali ke sini.");
+        NOTES.put("Continue", "Lanjutkan");
+        NOTES.put("Skip", "Lewati");
+        NOTES.put("Back", "Kembali");
+        NOTES.put("Done", "Selesai");
+        NOTES.put("Allow", "Izinkan");
+        NOTES.put("Open settings", "Buka pengaturan");
+        NOTES.put("Pick folder", "Pilih folder");
+        NOTES.put("Import", "Impor");
+
+        // InGamePanel / common in-game actions
+        NOTES.put("Resume", "Lanjutkan");
+        NOTES.put("Restart", "Mulai ulang");
+        NOTES.put("Exit", "Keluar");
+        NOTES.put("Quit game", "Keluar dari game");
+        NOTES.put("Screenshot", "Tangkapan layar");
+        NOTES.put("Back up save", "Cadangkan save");
+        NOTES.put("Save backup", "Cadangan save");
+        NOTES.put("Quick menu", "Menu cepat");
+        NOTES.put("Game menu", "Menu game");
+        NOTES.put("General", "Umum");
+        NOTES.put("Audio", "Audio");
+        NOTES.put("Volume", "Volume");
+        NOTES.put("Mute", "Bisukan");
+        NOTES.put("Unmute", "Bunyikan");
+        NOTES.put("Show FPS", "Tampilkan FPS");
+        NOTES.put("Hide overlay", "Sembunyikan overlay");
+        NOTES.put("Show overlay", "Tampilkan overlay");
+        NOTES.put("Arrange screens", "Atur posisi layar");
+        NOTES.put("Stretch", "Regangkan");
+        NOTES.put("Fit", "Pas");
     }
 
     public static String text(String title, String fallback) {
