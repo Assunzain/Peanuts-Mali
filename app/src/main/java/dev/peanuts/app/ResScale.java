@@ -61,7 +61,7 @@ final class ResScale {
             labels[0] = dev.peanuts.ui.I18n.s("Default") + " (" + dev.peanuts.ui.I18n.s("Settings") + ": " + SHORT[index(clamp(id, global(a)))] + ")";
             System.arraycopy(NAMES, minIdx, labels, 1, count);
             int cur = own(a, id) ? Math.max(0, index(quarters(a, id)) - minIdx) + 1 : 0;
-            new dev.peanuts.ui.Sheet(a).setTitle(dev.peanuts.ui.I18n.s("Resolution scale") \u00b7 " + g.name).setSingleChoiceItems(labels, cur, (x, w) -> {
+            new dev.peanuts.ui.Sheet(a).setTitle(dev.peanuts.ui.I18n.s("Resolution scale") + " \\u00b7 " + g.name).setSingleChoiceItems(labels, cur, (x, w) -> {
                 set(a, id, w == 0 ? null : QUARTERS[minIdx + w - 1]);
                 x.dismiss();
                 done.run();
