@@ -107,6 +107,7 @@ final class GameSettings {
 
     /** Builds the page into content (Ui.page's column); again builds it once more after a choice (keeping the place), close returns to Home */
     static void build(MainActivity a, LinearLayout content, Game g, Runnable again, Runnable close) {
+        dev.peanuts.ui.I18n.init(a);
         if (GamePagePort.build(a, content, g, again, close)) return;   // the page in areas: the game at the left, its areas at the right (dev.peanuts.ui.GamePage)
         if (dev.peanuts.mods.CheatsPage.build(a, content, g.titleId, g.name, g.gameDir, g.packDir, again, close)) return;   // Mods & Cheats open: its page here (Back returns)
         String id = g.titleId;
@@ -444,6 +445,7 @@ final class GameSettings {
             show.run();
         }
         if (reset != null) Ui.add(content, reset, 20, Ui.wrap());
+        dev.peanuts.ui.I18nHelp.translateTree(content);
     }
 
     /** A wide window: a rail of the sections at the left, the one picked at the right (its label, its card, its line), like a settings app */

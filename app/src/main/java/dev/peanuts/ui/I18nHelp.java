@@ -1,0 +1,230 @@
+package dev.peanuts.ui;
+
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.TextView;
+
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * Indonesian translations for SettingsHelp descriptions, defaults, row notes/subtitles,
+ * and GameSettings labels. Technical terms that belong in English stay in English while
+ * their descriptions underneath are written in natural Indonesian.
+ */
+public final class I18nHelp {
+    private I18nHelp() {}
+
+    private static final Map<String, String> HELP_TEXT = new HashMap<>();
+    private static final Map<String, String> DEFLT = new HashMap<>();
+    private static final Map<String, String> NOTES = new HashMap<>();
+
+    static {
+        // ---- Defaults ----
+        DEFLT.put("Off", "Mati");
+        DEFLT.put("On", "Nyala");
+        DEFLT.put("System", "Sistem");
+        DEFLT.put("Phone's language", "Bahasa HP");
+        DEFLT.put("The phone's clock", "Jam HP");
+        DEFLT.put("Each game's own", "Ikuti tiap game");
+        DEFLT.put("Fixed, 2x", "Tetap, 2x");
+        DEFLT.put("Not set", "Belum diatur");
+        DEFLT.put("Not linked", "Belum tertaut");
+        DEFLT.put("Landscape", "Lanskap");
+        DEFLT.put("Centre", "Tengah");
+        DEFLT.put("Top center", "Atas tengah");
+        DEFLT.put("3 seconds", "3 detik");
+        DEFLT.put("Up to four", "Hingga empat");
+
+        // ---- SettingsHelp descriptions (keyed by original English row title) ----
+        // Library
+        HELP_TEXT.put("Game folder", "Folder tempat aplikasi mencari game kamu: file NSP, NSZ, XCI, XCZ, .nup, dan folder dump. Semua isinya muncul di Home. Buka untuk menghapus dari daftar; file asli tetap aman.");
+        HELP_TEXT.put("Update and DLC folder", "Folder berisi file update dan DLC dalam format NSP atau NSZ yang dicocokkan lewat title ID. Buka untuk menghapus dari daftar; file asli tetap aman.");
+        HELP_TEXT.put("Build folder", "Lokasi penyimpanan build baru di memori internal atau kartu SD. Folder pertama menjadi default, dan tiap halaman game bisa memilih folder lain.");
+        HELP_TEXT.put("Frontend pictures", "Folder tempat frontend seperti ES-DE atau Cocoon menyimpan cover dan banner. Aplikasi hanya membaca folder ini.");
+        HELP_TEXT.put("Saves folder", "Satu folder untuk semua save game (berdasarkan title ID) agar mudah di-sync misalnya lewat Syncthing dan tetap aman saat aplikasi dicopot. Tidak ada file yang dihapus otomatis.");
+        HELP_TEXT.put("Frontend folder", "Folder untuk frontend seperti Cocoon. Tiap game yang siap dimainkan mendapat file peluncur kecil di sini.");
+        HELP_TEXT.put("Add folder", "Menambahkan folder berisi game, update/DLC, build, save, gambar frontend, atau folder frontend. Bisa menambah beberapa folder sekaligus.");
+        HELP_TEXT.put("Folders", "Lokasi file game, pack, dan save untuk satu game tertentu.");
+        HELP_TEXT.put("Rescan", "Memindai ulang semua folder untuk game yang baru ditambah atau dihapus saat aplikasi sedang terbuka.");
+        HELP_TEXT.put("Load NSP / XCI directly", "Memainkan file NSP dan XCI tanpa kompresi secara langsung tanpa membuat salinan .nup. Menghemat ruang penyimpanan, tetapi file asli dan keys harus tetap ada.");
+        HELP_TEXT.put("Free up space", "Menghapus dump asli game yang sudah selesai di-build. Game tetap berjalan dari build. Simpan dump asli jika nanti akan memasang update.");
+        HELP_TEXT.put("Storage", "Mencari file sisa atau file lama yang tidak terpakai dan menghapus yang kamu pilih. File save tidak akan pernah ditampilkan.");
+        HELP_TEXT.put("Played", "Total waktu bermain semua game di aplikasi ini, dihitung hanya saat game berjalan.");
+        HELP_TEXT.put("Only while charging", "Build baru hanya dimulai saat HP sedang mengisi daya. Build yang sedang berjalan tetap lanjut jika charger dilepas.");
+        HELP_TEXT.put("Overnight", "Build baru hanya dimulai pukul 23:00–07:00. Di Android 14 ke atas perlu izin Alarms & reminders.");
+        HELP_TEXT.put("Ignore PCs", "Mengabaikan informasi builder dari PC lewat adb di halaman Home sampai dimatikan kembali. Perintah adb tetap berjalan.");
+
+        // Console
+        HELP_TEXT.put("Keys", "File prod.keys dari konsolmu. Dibutuhkan aplikasi untuk membaca NSP/XCI dan melakukan build game. File tetap tersimpan di dalam aplikasi.");
+        HELP_TEXT.put("Firmware", "Firmware konsol dari folder atau file .zip. Dipakai untuk font dan komponen Mii. Gunakan versi yang sama dengan keys.");
+        HELP_TEXT.put("Console language", "Bahasa dan wilayah default (misal English, Español, 日本語) untuk semua game. Pengaturan Game language tiap game tetap bisa menimpanya.");
+        HELP_TEXT.put("Time of day", "Jam sistem yang dibaca game saat mulai dijalankan berikutnya.");
+
+        // Graphics
+        HELP_TEXT.put("GPU driver", "Driver Vulkan yang dipakai menjalankan game: bawaan HP atau driver kustom yang kamu pasang. Tiap game bisa memilih driver sendiri.");
+        HELP_TEXT.put("SoC Auto-Optimization", "Mendeteksi SoC Mali dan kapasitas RAM untuk menerapkan tuning default yang aman per game. Pengaturan manual dan env.txt tetap prioritas utama.");
+        HELP_TEXT.put("Optimal profile notifications", "Menampilkan notifikasi toast singkat saat profil SoC optimal diterapkan ketika game dijalankan.");
+        HELP_TEXT.put("Console mode", "Docked merender seperti di TV (hingga 1080p). Handheld merender seperti layar konsol (hingga 720p) sehingga lebih ringan.");
+        HELP_TEXT.put("Resolution", "Ukuran resolusi dasar untuk game yang mendukung pilihan resolusi.");
+        HELP_TEXT.put("Resolution scale", "Menggambar gambar game pada kelipatan ukuran yang diminta game. Di atas 1x lebih tajam dan lebih berat untuk GPU, di bawah 1x lebih ringan. Berlaku saat mulai ulang.");
+        HELP_TEXT.put("Upscaler", "Metode pembesaran gambar ke layar. FSR dan SGSR sekaligus menajamkan gambar, filter biasa hanya memperbesar.");
+        HELP_TEXT.put("FSR sharpness", "Tingkat ketajaman RCAS pada FSR (satuan stops: 0.0 paling tajam, 0.25 default AMD, di bawah 0 mematikan RCAS).");
+        HELP_TEXT.put("CRT filter", "Menampilkan efek layar CRT: scanlines, mask aperture-grille, dan vignette melengkung. Bisa diubah langsung dari menu cepat.");
+        HELP_TEXT.put("CRT filter on the bottom screen", "Menerapkan efek CRT filter yang sama pada layar companion di layar bawah (Android 13 ke atas).");
+        HELP_TEXT.put("Dynamic resolution", "Mengizinkan game menurunkan resolusi sementara saat adegan berat agar FPS tetap stabil.");
+        HELP_TEXT.put("Frame rate cap", "Batas FPS tertinggi untuk game. Batas lebih rendah menghemat baterai dan menjaga suhu perangkat.");
+        HELP_TEXT.put("Frame generation", "Membuat frame tambahan di antara frame asli agar gerakan lebih mulus dengan sedikit tambahan input delay. ZeroFG sudah bawaan; LSFG memerlukan Lossless.dll milikmu.");
+        HELP_TEXT.put("Frame generation options", "Mengatur target FPS, kelipatan frame, ukuran estimasi gerak untuk LSFG, serta memilih file Lossless.dll.");
+        HELP_TEXT.put("Use fast cores", "Menjauhkan thread terberat game dari core kecil prosesor. Lebih kencang, sedikit lebih hangat.");
+        HELP_TEXT.put("Learn shaders while playing", "Mengingat efek shader saat bermain dan menyiapkannya sebelum pembukaan berikutnya agar objek tidak telat muncul.");
+        HELP_TEXT.put("Overlay", "Menampilkan FPS dan info performa lain di atas layar game. Ketuk baris ini untuk memilih data yang ditampilkan.");
+
+        // Controls
+        HELP_TEXT.put("Controllers", "Mengatur tiap pemain dan controller: pemetaan tombol, stick, dan rumble. Disimpan terpisah untuk tiap controller.");
+        HELP_TEXT.put("On-screen controller", "Kontrol sentuh di atas game: tata letak, waktu tampil, ukuran, transparansi, dan getaran.");
+        HELP_TEXT.put("Controller: in-game panel", "Cara membuka menu in-game lewat controller (tekan: menu game, tahan: menu cepat) atau geser tepi kiri/kanan layar.");
+        HELP_TEXT.put("Quick menu button", "Tombol khusus untuk langsung membuka menu cepat di dalam game.");
+
+        // Screens
+        HELP_TEXT.put("Bottom screen", "Pada perangkat layar ganda: menampilkan kartu game dan tombol Play di layar bawah. Mati akan menyerahkan layar tersebut ke Android.");
+        HELP_TEXT.put("Games without a companion", "Tampilan layar kedua untuk game tanpa companion: layar Android, statistik langsung, atau cover game.");
+        HELP_TEXT.put("Swap screens", "Menjalankan game di layar lain dan companion di layar ini. Berlaku saat mulai game berikutnya.");
+        HELP_TEXT.put("Match main screen brightness", "Menyamakan kecerahan layar companion dengan layar utama.");
+        HELP_TEXT.put("Companions", "Halaman pendamping khusus game (peta, item, statistik) yang tampil saat bermain. Kelola atau impor dari .dsmod.zip tanpa internet.");
+        HELP_TEXT.put("Companion beside the game", "Pada perangkat satu layar dengan controller terhubung, game dan companion berbagi layar secara berdampingan.");
+        HELP_TEXT.put("Companion on a TV", "Menampilkan companion di TV/monitor eksternal saat bermain di perangkat ini.");
+        HELP_TEXT.put("TV and monitors", "Mengatur output ke TV atau monitor yang terhubung (kabel atau nirkabel).");
+        HELP_TEXT.put("Screen rotation", "Memilih apakah layar terkunci di lanskap atau mengikuti rotasi HP.");
+        HELP_TEXT.put("Arrange screens", "Menggeser posisi layar game saat ada bar hitam, atau mengatur ukuran game & companion.");
+        HELP_TEXT.put("Keep the screen on while preparing", "Menjaga layar tetap menyala saat game sedang di-prepare di Home agar proses tidak dihentikan sistem.");
+
+        // Users
+        HELP_TEXT.put("Users", "Daftar pengguna konsol, masing-masing memiliki save sendiri.");
+        HELP_TEXT.put("Miis", "Membuat karakter Mii yang akan muncul di game yang mendukungnya.");
+        HELP_TEXT.put("amiibo", "Memungkinkan game membaca amiibo virtual tanpa figur fisik atau keys. Pengaturan khusus game tetap diprioritaskan.");
+        HELP_TEXT.put("amiibo pictures", "Jika aktif, mengunduh gambar amiibo dari AmiiboAPI di GitHub dan menyimpannya di perangkat.");
+
+        // App
+        HELP_TEXT.put("Home view", "Tata letak game di Home: Grid, Row, Compact, Carousel, atau Covers.");
+        HELP_TEXT.put("Haptics", "Umpan balik getar saat menekan menu aplikasi.");
+        HELP_TEXT.put("Theme", "Tampilan latar dan warna aplikasi pada kedua layar. Tidak mengubah tampilan game.");
+        HELP_TEXT.put("Motion", "Animasi transisi dan latar bergerak di dalam aplikasi.");
+        HELP_TEXT.put("Sounds", "Suara klik lembut di aplikasi dan menu in-game.");
+        HELP_TEXT.put("Pop-ups", "Pesan singkat di atas game dan di dalam aplikasi.");
+        HELP_TEXT.put("Place in games", "Posisi munculnya pop-up saat bermain game.");
+        HELP_TEXT.put("Pop-up time", "Lama tampil pop-up sebelum menghilang otomatis.");
+        HELP_TEXT.put("Pop-up size", "Ukuran teks dan kotak pop-up.");
+        HELP_TEXT.put("Pop-ups at once", "Jumlah maksimal pop-up yang tampil bersamaan.");
+        HELP_TEXT.put("Pop-up sound", "Memutar suara lembut saat pop-up muncul (hanya jika Sounds aktif).");
+        HELP_TEXT.put("Mods tab", "Menampilkan tab Cheats dan Mods pada menu cepat saat game berjalan.");
+        HELP_TEXT.put("App update", "Info pembaruan aplikasi, unduhan, dan instalasi. Game, build, save, mods, dan pengaturan tetap aman.");
+        HELP_TEXT.put("Check for updates", "Mencari versi terbaru aplikasi di GitHub.");
+        HELP_TEXT.put("Beta updates", "Menawarkan rilis pra-rilis (beta) dari GitHub sebelum menjadi rilis penuh.");
+        HELP_TEXT.put("Changelog", "Daftar perubahan versi aplikasi saat ini dari GitHub (disimpan offline setelah dimuat sekali).");
+        HELP_TEXT.put("Build kits", "Paket konfigurasi build game (pengaturan, daftar shader, dan fix). Diperiksa tanda tangannya sebelum dipakai.");
+        HELP_TEXT.put("Mod kits", "Alat konversi mod seperti CTGP Deluxe agar cocok dengan versi game kamu.");
+        HELP_TEXT.put("Smooth Experience", "Menjalankan game tanpa detail teknis: menampilkan cover dan ikon kacang sebagai pengganti baris log.");
+        HELP_TEXT.put("Start screen", "Bagian dari Smooth Experience: menampilkan cover game sebagai pengganti log saat memulai.");
+        HELP_TEXT.put("Preparing graphics notice", "Bagian dari Smooth Experience: menyembunyikan notifikasi saat grafis disiapkan di latar belakang.");
+        HELP_TEXT.put("Graphics driver notice", "Bagian dari Smooth Experience: menyembunyikan notifikasi saat GPU driver melewatkan bagian gambar.");
+        HELP_TEXT.put("Play with other apps' sound", "Jika aktif, musik atau video dari aplikasi lain tetap berputar bersamaan saat bermain game.");
+
+        // Help & Account
+        HELP_TEXT.put("Readiness check", "Memeriksa kesiapan perangkat: Android, RAM, izin file, GPU driver, dan kebutuhan tiap game.");
+        HELP_TEXT.put("Graphics self-test", "Menjalankan uji gambar singkat tanpa game untuk memastikan GPU dan driver bekerja normal.");
+        HELP_TEXT.put("Questions and answers", "Jawaban pertanyaan umum dan panduan solusi jika terjadi masalah (membuka browser).");
+        HELP_TEXT.put("Share log", "Membagikan log terbaru dari sesi bermain atau build untuk laporan bug.");
+        HELP_TEXT.put("Send log", "Mengirim laporan beserta log terbaru ke peanuts-native.dev.");
+        HELP_TEXT.put("My reports", "Daftar laporanmu di peanuts-native.dev beserta status dan balasan.");
+        HELP_TEXT.put("Report updates", "Memeriksa laporanmu sekali sehari dan memberi notifikasi saat ada balasan atau perbaikan.");
+        HELP_TEXT.put("peanuts-native.dev", "Menautkan akun pengguna ke peanuts-native.dev untuk mengirim laporan dan log.");
+
+        // Developer
+        HELP_TEXT.put("Advanced", "Semua switch lanjutan yang tersedia di host, dikelompokkan per kategori dengan pencarian. Nilai awal Auto.");
+        HELP_TEXT.put("Tester settings", "Menampilkan opsi pengujian tambahan di pengaturan game.");
+        HELP_TEXT.put("ADB control (debug)", "Mengizinkan perintah adb untuk menambah game, menjalankan Prepare, dan memasang GPU driver. Aktifkan hanya saat memakai adb.");
+        HELP_TEXT.put("Developer view", "Menampilkan pesan teknis untuk tester dan istilah tool di menu in-game.");
+
+        // ---- Common row subtitles / notes (Ui.Setting.note & GameSettings) ----
+        NOTES.put("How far the phone's gyro turns the aim; from the next start",
+                "Seberapa jauh giroskop HP menggerakkan bidikan; berlaku saat mulai ulang");
+        NOTES.put("What the game's GPU timestamps measure: per segment lets its dynamic resolution see the real GPU time",
+                "Apa yang diukur GPU timestamp: per segment membuat resolusi dinamis membaca waktu GPU asli");
+        NOTES.put("The size the game's picture is drawn at. Above 1x is sharper and heavier, below 1x is lighter. From the next start.",
+                "Ukuran gambar yang dirender game. Di atas 1x lebih tajam tapi lebih berat, di bawah 1x lebih ringan. Berlaku saat mulai ulang.");
+        NOTES.put("Minimum 1x for Mortal Kombat 11 to avoid jagged edges. Above 1x is sharper and heavier. From the next start.",
+                "Minimal 1x khusus Mortal Kombat 11 agar tidak bergerigi. Di atas 1x lebih tajam tapi lebih berat. Berlaku saat mulai ulang.");
+        NOTES.put("A row's name, a word of what it does or its value. Advanced's switches are found too.",
+                "Cari berdasarkan nama menu, deskripsi, atau nilainya. Switch di Advanced juga ikut dicari.");
+        NOTES.put("Nothing matches. Try another word, or a word of what the setting does.",
+                "Tidak ada yang cocok. Coba kata lain atau deskripsi fungsinya.");
+
+        // GameSettings row titles & labels (keep technical English names in English)
+        NOTES.put("Window", "Jendela");
+        NOTES.put("3D scene", "Adegan 3D");
+        NOTES.put("Motion clarity", "Motion clarity");
+        NOTES.put("Aspect ratio", "Rasio aspek");
+        NOTES.put("Hold 60 fps", "Tahan 60 fps");
+        NOTES.put("Full game speed", "Kecepatan penuh");
+        NOTES.put("Full vegetation", "Vegetasi penuh");
+        NOTES.put("Hidden layers off", "Matikan layer tersembunyi");
+        NOTES.put("Game language", "Bahasa game");
+        NOTES.put("Button mapping", "Pemetaan tombol");
+        NOTES.put("Controller layout", "Tata letak controller");
+        NOTES.put("Motion sensitivity", "Sensitivitas gerak");
+        NOTES.put("Pause on return", "Jeda saat kembali");
+        NOTES.put("Advanced switches", "Switch lanjutan");
+        NOTES.put("Close matches", "Hasil mirip");
+        NOTES.put("16:9 (as shipped)", "16:9 (bawaan)");
+    }
+
+    public static String text(String title, String fallback) {
+        if (!I18n.isId() || title == null) return fallback;
+        String tr = HELP_TEXT.get(title);
+        return tr != null ? tr : fallback;
+    }
+
+    public static String deflt(String d) {
+        if (!I18n.isId() || d == null) return d;
+        String tr = DEFLT.get(d);
+        return tr != null ? tr : d;
+    }
+
+    public static String place(SettingsSections.Section s) {
+        if (s == null) return "";
+        String lbl = I18n.s(s.label);
+        if (!I18n.isId()) return s.key.equals("graphics") || s.key.equals("controls") ? lbl + ", for every game" : lbl;
+        return s.key.equals("graphics") || s.key.equals("controls") ? lbl + ", untuk semua game" : lbl;
+    }
+
+    public static CharSequence note(CharSequence s) {
+        if (!I18n.isId() || s == null) return s;
+        String key = s.toString();
+        String tr = NOTES.get(key);
+        if (tr != null) return tr;
+        String tr2 = I18n.s(key);
+        return tr2 != null ? tr2 : s;
+    }
+
+    /** Translates known titles/subtitles inside any View tree when Bahasa Indonesia is active. */
+    public static void translateTree(View root) {
+        if (!I18n.isId() || root == null) return;
+        if (root instanceof TextView) {
+            TextView tv = (TextView) root;
+            CharSequence c = tv.getText();
+            if (c != null && c.length() > 0) {
+                String orig = c.toString();
+                String tr = NOTES.get(orig);
+                if (tr == null) {
+                    String s = I18n.s(orig);
+                    if (!s.equals(orig)) tr = s;
+                }
+                if (tr != null && !tr.equals(orig)) tv.setText(tr);
+            }
+        } else if (root instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) root;
+            for (int i = 0; i < g.getChildCount(); i++) translateTree(g.getChildAt(i));
+        }
+    }
+}

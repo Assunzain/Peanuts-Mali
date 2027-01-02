@@ -665,6 +665,7 @@ public final class SettingsPage {
             LinearLayout card = PUi.add(into, PUi.listCard(a), 6);
             for (Item it : items) {
                 I18n.translateRow(it.view, it.title);
+                I18nHelp.translateTree(it.view);
                 card.addView(it.view);
                 for (View v : it.after) card.addView(v);
             }
@@ -1094,11 +1095,11 @@ public final class SettingsPage {
         BottomScreen.Explain e = new BottomScreen.Explain();
         e.key = row;
         e.icon = iconNow(row);
-        e.title = x.title;
-        e.place = SettingsHelp.place(x.place.section);
+        e.title = I18n.s(x.title);
+        e.place = I18nHelp.place(x.place.section);
         SettingsHelp.Help h = SettingsHelp.of(x.title);
-        e.text = h != null ? h.text : "";
-        e.deflt = h != null ? h.deflt : null;
+        e.text = h != null ? I18nHelp.text(x.title, h.text) : "";
+        e.deflt = h != null ? I18nHelp.deflt(h.deflt) : null;
         TextView v = value(row);
         e.value = v != null && v.getVisibility() == View.VISIBLE ? v.getText() : null;
         android.widget.Switch sw = toggle(row);
@@ -1127,10 +1128,10 @@ public final class SettingsPage {
         BottomScreen.Explain e = new BottomScreen.Explain();
         e.key = s.key;
         e.icon = icon(s);
-        e.title = s.label;
+        e.title = I18n.s(s.label);
         if (s.key.equals("about")) e.cracked = Cracked.total(a);   // About: Peanuts cracked, big
-        e.place = "Settings";
-        e.text = s.line;
+        e.place = I18n.s("Settings");
+        e.text = I18n.s(s.line);
         e.rows = new ArrayList<>();
         LinearLayout page = pages.get(key);
         if (page != null) {
@@ -1212,7 +1213,7 @@ public final class SettingsPage {
     private static void results(Activity a, android.app.AlertDialog d, Sheet.Body out, String query) {
         out.removeAllViews();
         if (SettingsSearch.words(query).length == 0) {
-            out.note("A row's name, a word of what it does or its value. Advanced's switches are found too.");
+            out.note(I18nHelp.note("A row's name, a word of what it does or its value. Advanced's switches are found too."));
             return;
         }
         List<View> rows = new ArrayList<>();
@@ -1264,7 +1265,7 @@ public final class SettingsPage {
                 card.addView(more.view);
             }
         }
-        if (hits.isEmpty() && adv.isEmpty()) out.note("Nothing matches. Try another word, or a word of what the setting does.");
+        if (hits.isEmpty() && adv.isEmpty()) out.note(I18nHelp.note("Nothing matches. Try another word, or a word of what the setting does."));
     }
 
     /** A row found by the search: its section shows, scrolled to the row, the focus on it (a controller) or a calm highlight (touch), and it is explained */
