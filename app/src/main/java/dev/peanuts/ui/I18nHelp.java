@@ -481,6 +481,48 @@ public final class I18nHelp {
         NOTES.put("Pack, folders and shortcut", "Paket, folder, dan pintasan");
         NOTES.put("Share log, title ID and folders", "Bagikan log, title ID, dan folder");
         NOTES.put("For testing. Every switch at Auto", "Untuk pengujian. Semua opsi di Auto");
+        
+        // UpdatePage (2593152.jpg)
+        NOTES.put("You have the newest version", "Kamu sudah pakai versi terbaru");
+        NOTES.put("Check again", "Cek lagi");
+        NOTES.put("Checking for updates", "Memeriksa pembaruan");
+        NOTES.put("Paused", "Dijeda");
+        NOTES.put("Go on", "Lanjutkan");
+        NOTES.put("Later", "Nanti");
+
+        // BuildsPage (2593056.jpg)
+        NOTES.put("Screens off", "Matikan layar");
+        NOTES.put("Settings", "Pengaturan");
+        NOTES.put("Now", "Sekarang");
+        NOTES.put("History", "Riwayat");
+        NOTES.put("Building, the companion installs after it", "Sedang di-build, companion dipasang setelahnya");
+        NOTES.put("Importing the game", "Mengimpor game");
+        NOTES.put("Converting the game's code", "Mengonversi kode game");
+        NOTES.put("Finding the shaders", "Mencari shader");
+        NOTES.put("Making shaders for this phone", "Membuat shader untuk perangkat ini");
+        NOTES.put("Finishing up", "Menyelesaikan");
+        NOTES.put("Installing the companion", "Memasang companion");
+        NOTES.put("Less than a minute", "Kurang dari 1 menit");
+        NOTES.put("Less than a minute left", "Kurang dari 1 menit lagi");
+        NOTES.put("Pause", "Jeda");
+        NOTES.put("Stop", "Hentikan");
+        NOTES.put("Stop all", "Hentikan semua");
+
+        // Add a folder Sheet (2593091.jpg)
+        NOTES.put("Add a folder", "Tambah folder");
+        NOTES.put("What is in the folder?", "Apa isi folder ini?");
+        NOTES.put("NSP, NSZ, XCI, XCZ, .nup files and dump folders",
+                "File NSP, NSZ, XCI, XCZ, .nup, dan folder dump");
+        NOTES.put("Updates and DLC", "Update dan DLC");
+        NOTES.put("Matched to their games by title ID", "Dicocokkan ke game lewat title ID");
+        NOTES.put("Where new builds go, one folder for each game",
+                "Lokasi build baru, satu folder untuk tiap game");
+        NOTES.put("Where every game's save goes, for a sync app such as Syncthing",
+                "Lokasi semua save game, cocok untuk sinkronisasi seperti Syncthing");
+        NOTES.put("Covers and banners from ES-DE, Cocoon and the like",
+                "Cover dan banner dari ES-DE, Cocoon, dan sejenisnya");
+        NOTES.put("Each game ready to play gets a small file here that frontends such as Cocoon list and start.",
+                "Tiap game siap main mendapat file kecil di sini agar frontend seperti Cocoon bisa menampilkannya.");
     }
 
     public static String text(String title, String fallback) {
@@ -574,6 +616,13 @@ public final class I18nHelp {
         if (s.startsWith("last ")) return "terakhir " + s.substring(5);
         if (s.matches("\\d+ min")) return s.replace(" min", " mnt");
         if (s.endsWith(", Game owned")) return s.substring(0, s.length() - 12) + ", Bawaan game";
+        if (s.startsWith("You have ") && s.endsWith(".")) return "Versi saat ini " + s.substring(9);
+        if (s.startsWith("About ") && s.endsWith(" left")) {
+            return "Sekitar " + s.substring(6, s.length() - 5)
+                    .replace(" minutes", " menit").replace(" minute", " menit")
+                    .replace(" hours", " jam").replace(" hour", " jam") + " lagi";
+        }
+        if (s.startsWith("Peanuts Native ")) return "Peanuts Mali " + s.substring(15);
         return null;
     }
 }
