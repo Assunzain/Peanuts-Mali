@@ -156,7 +156,15 @@ final class Motion {
 
     private static final View.OnAttachStateChangeListener CANCEL_ON_DETACH = new View.OnAttachStateChangeListener() {
         @Override public void onViewAttachedToWindow(View v) {}
-        @Override public void onViewDetachedFromWindow(View v) { v.animate().cancel(); v.removeOnAttachStateChangeListener(this); }
+        @Override public void onViewDetachedFromWindow(View v) {
+            v.animate().cancel();
+            if (v.getAlpha() < 0.01f) v.setAlpha(1f);
+            v.setTranslationY(0f);
+            v.setScaleX(1f);
+            v.setScaleY(1f);
+            if (v.getLayerType() != View.LAYER_TYPE_NONE) v.setLayerType(View.LAYER_TYPE_NONE, null);
+            v.removeOnAttachStateChangeListener(this);
+        }
     };
 
     /**
