@@ -338,6 +338,7 @@ public final class UpdatePage extends Activity {
         }
         if (refocus || !followed) state.post(() -> { View f = SettingsPage.firstClickable(state); if (f != null && !f.isInTouchMode()) f.requestFocus(); });
         followed = true;
+        I18nHelp.translateTree(state);
         explain(o, p);
     }
 
