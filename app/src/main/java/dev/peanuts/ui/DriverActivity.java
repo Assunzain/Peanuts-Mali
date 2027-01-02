@@ -212,6 +212,8 @@ public final class DriverActivity extends Activity {
             sources.addView(r);
             if (s[0].equals(focusSource)) focus = r;
         }
+        I18n.init(this);
+        I18nHelp.translateTree(content);
 
         PUi.add(content, PUi.section(this, "From a file"), PUi.SECTION_GAP);
         LinearLayout files = PUi.add(content, PUi.listCard(this), 8);
