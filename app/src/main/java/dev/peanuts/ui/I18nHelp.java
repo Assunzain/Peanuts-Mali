@@ -233,6 +233,47 @@ public final class I18nHelp {
         NOTES.put("Setting up Peanuts Native", "Menyiapkan Peanuts Mali");
         NOTES.put("WELCOME", "SELAMAT DATANG");
         NOTES.put("Set up", "Mulai");
+        
+        // SetupPage steps 1–5 & Done (2593199–2593203.jpg)
+        NOTES.put("Allow file access", "Izinkan akses file");
+        NOTES.put("The app reads your games and your firmware where you keep them, on this device or an SD card. Android asks for this once.",
+                "Aplikasi membaca game dan firmware dari lokasimu (memori internal atau kartu SD). Android meminta izin ini sekali saja.");
+        NOTES.put("Allow access", "Izinkan akses");
+        NOTES.put("File access allowed", "Akses file diizinkan");
+        NOTES.put("Add your keys", "Tambah keys kamu");
+        NOTES.put("The prod.keys of your own console. The app opens NSP and XCI files with them; they never leave this device.",
+                "File prod.keys dari konsolmu sendiri. Dipakai untuk membaca file NSP dan XCI; tidak pernah keluar dari perangkat ini.");
+        NOTES.put("Choose prod.keys", "Pilih prod.keys");
+        NOTES.put("prod.keys added", "prod.keys ditambahkan");
+        NOTES.put("Add your firmware", "Tambah firmware kamu");
+        NOTES.put("Games take their fonts from it, Miis their parts. The same version as your keys.",
+                "Dipakai untuk font game dan komponen Mii. Gunakan versi yang sama dengan keys.");
+        NOTES.put("A folder", "Folder");
+        NOTES.put("Its NCA files, unpacked", "File NCA yang sudah diekstrak");
+        NOTES.put("A .zip file", "File .zip");
+        NOTES.put("As it comes", "Langsung tanpa ekstrak");
+        NOTES.put("Where are your games?", "Di mana game kamu berada?");
+        NOTES.put("Every folder with NSP, NSZ, XCI, XCZ, .nup files or dump folders. Add each place you keep games.",
+                "Semua folder berisi file NSP, NSZ, XCI, XCZ, .nup, atau folder dump. Tambahkan semua lokasi penyimpanan game.");
+        NOTES.put("Use Download", "Pakai Download");
+        NOTES.put("Use the Games folder", "Pakai folder Games");
+        NOTES.put("Updates and DLC in a folder of their own? Add it too",
+                "Update dan DLC di folder terpisah? Tambahkan juga");
+        NOTES.put("Keep your games up to date?", "Selalu perbarui game?");
+        NOTES.put("New games and fixes come as small build kits, without an app update. The app asks before it changes a game.",
+                "Dukungan game baru dan perbaikan hadir lewat build kit kecil tanpa perlu update aplikasi. Aplikasi akan bertanya dulu sebelum mengubah game.");
+        NOTES.put("Look for new kits", "Cari kit baru");
+        NOTES.put("Once a day on Wi-Fi, from peanuts-kits on GitHub",
+                "Sekali sehari lewat Wi-Fi, dari peanuts-kits di GitHub");
+        NOTES.put("Every kit is signed, and the app checks it before it uses it.",
+                "Setiap kit memiliki tanda tangan digital dan diperiksa terlebih dahulu sebelum dipakai.");
+        NOTES.put("ALL SET", "SELESAI");
+        NOTES.put("All set", "Selesai");
+        NOTES.put("Looking for your games", "Mencari game kamu");
+        NOTES.put("Your games are set up", "Game kamu sudah siap");
+
+        // Home chips & cover badges (2593205.jpg)
+        NOTES.put("New", "Baru");
         NOTES.put("Your own Switch games, built specifically for your Mali device. Five short steps: file access, your keys, your firmware, your games and their updates.",
                 "Game Switch kamu sendiri, dibuat khusus untuk perangkat Mali kamu. Lima langkah singkat: akses file, keys, firmware, folder game, dan pembaruannya.");
         NOTES.put("Keys, firmware and folders stay on this device.",
@@ -627,6 +668,26 @@ public final class I18nHelp {
                     .replace(" hours", " jam").replace(" hour", " jam") + " lagi";
         }
         if (s.startsWith("Peanuts Native ")) return "Peanuts Mali " + s.substring(15);
+        if (s.matches("STEP \\d+ OF \\d+")) {
+            return s.replace("STEP ", "LANGKAH ").replace(" OF ", " DARI ");
+        }
+        if (s.matches("Step \\d+ of \\d+")) {
+            return s.replace("Step ", "Langkah ").replace(" of ", " dari ");
+        }
+        if (s.matches("\\d+ game(s)? found")) {
+            return s.replace(" games found", " game ditemukan").replace(" game found", " game ditemukan");
+        }
+        if (s.startsWith("In ") && s.contains("Anything here can be changed later in Settings.")) {
+            return "Di " + s.substring(3)
+                    .replace("game folders", "folder game").replace("game folder", "folder game")
+                    .replace("update and DLC folders", "folder update dan DLC").replace("update and DLC folder", "folder update dan DLC")
+                    .replace("with ", "dengan ")
+                    .replace("Anything here can be changed later in Settings.", "Semua bisa diubah lagi nanti di Pengaturan.");
+        }
+        if (s.matches("All \\d+")) return "Semua " + s.substring(4);
+        if (s.matches("Ready \\d+")) return "Siap " + s.substring(6);
+        if (s.matches("Building \\d+")) return "Membangun " + s.substring(9);
+        if (s.matches("Build needed \\d+")) return "Perlu build " + s.substring(13);
         return null;
     }
 }
