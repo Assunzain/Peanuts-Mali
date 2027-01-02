@@ -961,8 +961,8 @@ final class GameSettings {
     }
 
     private static void fxaa(MainActivity a, Game g, Runnable done) {   // FXAA present anti-aliasing (FxaaFilter, DM_VK_PRESENT_FXAA); live via ctl.txt
-        String[] opts = I18n.isId() ? new String[]{"Mati", "Kecil (halus ringan)", "Sedang (seimbang)", "Besar (halus kuat)"} : FxaaFilter.MODES;
-        String title = (I18n.isId() ? "Anti-aliasing FXAA · " : "FXAA anti-aliasing · ") + g.name;
+        String[] opts = dev.peanuts.ui.I18n.isId() ? new String[]{"Mati", "Kecil (halus ringan)", "Sedang (seimbang)", "Besar (halus kuat)"} : FxaaFilter.MODES;
+        String title = (dev.peanuts.ui.I18n.isId() ? "Anti-aliasing FXAA · " : "FXAA anti-aliasing · ") + g.name;
         choose(a, title, opts, firstLabel(null, FxaaFilter.label(FxaaFilter.mode(a))), FxaaFilter.ownMode(a, g.titleId), FxaaFilter.mode(a, g.titleId),
                v -> FxaaFilter.mode(a, g.titleId, v), done);
     }
