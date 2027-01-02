@@ -44,7 +44,7 @@ public final class UpdatePage extends Activity {
     public static boolean onStart(Activity a, Updates.Source src, boolean available) {
         source = src;
         Updates.onStart(a, src, available && dev.peanuts.PeanutsPrefs.setupDone(a), () -> { Updates.shown(a); open(a); });   // marked before it opens, so a page that fails comes once, not at every start; not over the first-run setup
-        if (Updates.justUpdated(a)) a.getWindow().getDecorView().post(() -> Popups.success(a, "Peanuts Native " + dev.peanuts.update.Shown.version(BuildConfig.VERSION_NAME) + " is installed. Its changelog is in Settings, App.", "updated"));
+        if (Updates.justUpdated(a)) a.getWindow().getDecorView().post(() -> Popups.success(a, "Peanuts Mali " + dev.peanuts.update.Shown.version(BuildConfig.VERSION_NAME) + " is installed. Its changelog is in Settings, App.", "updated"));
         return true;
     }
 
@@ -152,7 +152,7 @@ public final class UpdatePage extends Activity {
         root.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         View back = PUi.back(this, v -> finish());
         if (notesOnly) back.setFocusedByDefault(true);   // else a controller starts on the first text and the page has scrolled to it
-        LinearLayout header = PUi.header(this, back, notesOnly ? "Changelog" : "Update", notesOnly ? "Peanuts Native " + dev.peanuts.update.Shown.version(BuildConfig.VERSION_NAME) : null, null);
+        LinearLayout header = PUi.header(this, back, notesOnly ? "Changelog" : "Update", notesOnly ? "Peanuts Mali " + dev.peanuts.update.Shown.version(BuildConfig.VERSION_NAME) : null, null);
         TextView whats = PUi.section(this, "What's new");
         notes = PUi.card(this);
         int p = PUi.dp(this, 10);
@@ -204,6 +204,8 @@ public final class UpdatePage extends Activity {
             }
         }
         frame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        I18n.init(this);
+        I18nHelp.translateTree(root);
         root.setOnApplyWindowInsetsListener((v, in) -> {
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int g = PUi.dp(this, 20);
@@ -273,7 +275,7 @@ public final class UpdatePage extends Activity {
         if (!sig.equals(shown)) { shown = sig; state(o, p); }
         numbers();
         if (headTitle != null && !wide) {
-            headTitle.setText(o == null ? "Peanuts Native " + dev.peanuts.update.Shown.version(BuildConfig.VERSION_NAME) : "Version " + version(o));
+            headTitle.setText(o == null ? "Peanuts Mali " + dev.peanuts.update.Shown.version(BuildConfig.VERSION_NAME) : "Version " + version(o));
             headLine.setText(o == null ? "" : facts(o));
             headLine.setVisibility(o == null ? View.GONE : View.VISIBLE);
         }
@@ -336,6 +338,7 @@ public final class UpdatePage extends Activity {
         }
         if (refocus || !followed) state.post(() -> { View f = SettingsPage.firstClickable(state); if (f != null && !f.isInTouchMode()) f.requestFocus(); });
         followed = true;
+        I18nHelp.translateTree(state);
         explain(o, p);
     }
 

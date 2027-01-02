@@ -435,7 +435,7 @@ static int init_once(void) {
     { const char *mali_env = getenv("DM_VK_MALI_STAGING");
       if (mali_env && *mali_env) V.mali_staging = atoi(mali_env) > 0 || !strcmp(mali_env, "true");
       else V.mali_staging = (!V.placed && !V.fd_alias);
-      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)", (mali_env && *mali_env) ? "DM_VK_MALI_STAGING=1" : "fallback without placed/fd_alias"); }
+      if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)", (mali_env && *mali_env) ? "DM_VK_MALI_STAGING=1" : pdr0.driverID == VK_DRIVER_ID_MESA_PANVK ? "fallback for PanVK without placed/fd_alias" : pdr0.driverID == VK_DRIVER_ID_ARM_PROPRIETARY ? "default for ARM Mali" : "fallback without placed/fd_alias"); }
     vk.vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
     if (x_ph && fph.queuePerfHint) V.perf_hint = (void *)vk.vkGetDeviceProcAddr(V.dev, "vkQueueSetPerfHintQCOM");
     VLOG("GPU clock floor (VK_QCOM_queue_perf_hint): %s", V.perf_hint ? "available (DM_VK_GPU_FLOOR)" : x_ph ? "extension without the feature" : "not on this device");
@@ -455,6 +455,32 @@ static int init_once(void) {
     VLOG("driver: %s (%s), driver ID %d, conformance %u.%u.%u.%u, driver version %#x; %s", pdr.driverName, pdr.driverInfo, pdr.driverID, pdr.conformanceVersion.major,
          pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch, V.props.driverVersion, vka_driver_tag() ? "custom (DM_VK_DRIVER)" : "the system's");
     V.driver_id = (int)pdr.driverID;
+    if (V.driver_id == VK_DRIVER_ID_MESA_PANVK) {
+        VLOG("driver.kind=panvk push_desc=%d bda=%d bc=%u comp_ctl=%d placed=%d fd_alias=%d mali_staging=%d robust_access=%d",
+             V.push_desc, V.bda, (unsigned)bc_supported, V.comp_ctl, V.placed, V.fd_alias, V.mali_staging, f2.features.robustBufferAccess ? 1 : 0);
+    }
+    if (V.driver_id == VK_DRIVER_ID_MESA_PANVK || V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY || V.mali_staging) {
+        const char *drv_kind = V.driver_id == VK_DRIVER_ID_MESA_PANVK ? "panvk" : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? "arm-prop" : "other";
+        int has_hc = vka_mem_type(~0u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0) != UINT32_MAX;
+        const char *pol_env = getenv("DM_VK_MALI_POLICY");
+        int pol_auto = 1, pol = 1;
+        if (pol_env && *pol_env && strcmp(pol_env, "auto") != 0) {
+            pol_auto = 0;
+            if (!strcmp(pol_env, "compat") || !strcmp(pol_env, "0")) pol = 0;
+            else if (!strcmp(pol_env, "balanced") || !strcmp(pol_env, "1")) pol = 1;
+            else pol = 2;
+        } else if (V.driver_id == VK_DRIVER_ID_MESA_PANVK) {
+            pol = (V.push_desc && V.bda && has_hc) ? 2 : 1;
+        } else if (V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY) {
+            pol = (V.push_desc && has_hc && V.props.apiVersion >= VK_API_VERSION_1_3) ? 2 : (V.push_desc && V.props.apiVersion >= VK_API_VERSION_1_2) ? 1 : 0;
+        } else {
+            pol = (V.push_desc && has_hc) ? 2 : 1;
+        }
+        static const char *const k_pol[3] = {"Compatibility", "Balanced", "Performance"};
+        VLOG("mali-policy: kind=%s mode=%s (%s) push=%d bda=%d hc=%d api=%u.%u (DM_VK_MALI_POLICY)",
+             drv_kind, k_pol[pol], pol_auto ? "auto" : "override",
+             V.push_desc, V.bda, has_hc, VK_API_VERSION_MAJOR(V.props.apiVersion), VK_API_VERSION_MINOR(V.props.apiVersion));
+    }
     // DM_VK_TU_FLUSHALL=1 (a game option) has the launcher put TU_DEBUG=flushall in the environment (GameActivity.settingsEnv): say what Turnip got
     if (getenv("DM_VK_TU_FLUSHALL") && V.driver_id == VK_DRIVER_ID_MESA_TURNIP) VLOG("DM_VK_TU_FLUSHALL: TU_DEBUG=%s", getenv("TU_DEBUG") ? getenv("TU_DEBUG") : "(unset)");
     // DM_VK_IR3_NOPREAMBLE=1 (a game option) has the launcher put IR3_SHADER_DEBUG=nopreamble in the environment (GameActivity.settingsEnv): say what Turnip got
@@ -551,7 +577,8 @@ static int init_once(void) {
             { const char *mali_env = getenv("DM_VK_MALI_STAGING");
               if (!mali_env || !*mali_env) {
                   V.mali_staging = (!V.placed && !V.fd_alias);
-                  if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (fallback after placed probe failed)");
+                  if (V.mali_staging) VLOG("Mali shadow/staging buffer mode enabled (%s)",
+                                           V.driver_id == VK_DRIVER_ID_MESA_PANVK ? "fallback for PanVK after placed probe failed" : "fallback after placed probe failed");
               } }
         }
     }
@@ -1265,6 +1292,11 @@ void vka_up_flush(void) {
     if (r) { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("upload batch %llu: %d (its images keep what they held)", (unsigned long long)v, r); }
     g_ub[k].val = v; g_n_ubatch++;
     retire(1, v);
+    if (!r && !vka_hung() && VKA_ENV("DM_VK_MALI_UP_SYNC", 0)) {
+        static _Atomic int noted;
+        if (!atomic_exchange(&noted, 1)) VLOG("DM_VK_MALI_UP_SYNC=1: waiting for queue idle after each upload batch (diagnostic)");
+        vka_queue_idle();
+    }
 }
 // Backpressure: the batches in flight hold at most DM_VK_UPLOAD_INFLIGHT_MB of staging (the oldest is waited for; the GPU runs them in queue order). Called where the
 // replay thread holds no lock (vka_tex_get after the table lock, chunk, the commit): the present and other threads that take the image table do not wait for the GPU

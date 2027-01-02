@@ -144,7 +144,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     // Extensions
     uint32_t nde = 0; vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, NULL);
     VkExtensionProperties *de = calloc(nde ? nde : 1, sizeof *de); vkEnumerateDeviceExtensionProperties(pd, NULL, &nde, de);
-    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0;
+    int mesh = 0, placed = 0, map2_ext = 0, fd_ext = 0, push_ext = 0, drv_id = 0;
     for (size_t k = 0; k < sizeof k_exts / sizeof *k_exts; k++)
         for (uint32_t i = 0; i < nde; i++) if (!strcmp(de[i].extensionName, k_exts[k])) {
             put(&o, "ext.%s=1\n", k_exts[k]);
@@ -152,6 +152,7 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
             if (!strcmp(k_exts[k], VK_EXT_MAP_MEMORY_PLACED_EXTENSION_NAME)) placed = 1;
             if (!strcmp(k_exts[k], VK_KHR_MAP_MEMORY_2_EXTENSION_NAME)) map2_ext = 1;
             if (!strcmp(k_exts[k], VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME)) fd_ext = 1;
+            if (!strcmp(k_exts[k], VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) push_ext = 1;
             break;
         }
     put(&o, "ext.count=%u\n", nde);
@@ -169,7 +170,9 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
         VkPhysicalDeviceDriverProperties pdr = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES, .pNext = mesh ? (void *)&pms : (void *)&p11};
         VkPhysicalDeviceProperties2 p2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &pdr};
         vkGetPhysicalDeviceProperties2(pd, &p2);
-        put(&o, "driver.id=%d\n", (int)pdr.driverID);
+        drv_id = (int)pdr.driverID;
+        put(&o, "driver.id=%d\n", drv_id);
+        put(&o, "driver.kind=%s\n", drv_id == VK_DRIVER_ID_MESA_PANVK ? "panvk" : drv_id == VK_DRIVER_ID_ARM_PROPRIETARY ? "arm-prop" : "other");
         put_str(&o, "driver.name", pdr.driverName); put_str(&o, "driver.info", pdr.driverInfo);
         put(&o, "driver.conformance=%u.%u.%u.%u\n", pdr.conformanceVersion.major, pdr.conformanceVersion.minor, pdr.conformanceVersion.subminor, pdr.conformanceVersion.patch);
         put(&o, "limit.subgroupSize=%u\nlimit.subgroupStages=%#x\n", p11.subgroupSize, p11.subgroupSupportedStages);
@@ -248,6 +251,15 @@ __attribute__((visibility("default"))) int nxhost_vk_readiness(char *buf, int n)
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(pd, &mp);
     uint64_t local = 0; for (uint32_t i = 0; i < mp.memoryHeapCount; i++) if (mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) local += mp.memoryHeaps[i].size;
     put(&o, "memory.deviceLocalMiB=%llu\n", (unsigned long long)(local >> 20));
+    { int has_hc = 0;
+      for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+          if ((mp.memoryTypes[i].propertyFlags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) == (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) has_hc = 1;
+      const char *me = getenv("DM_VK_MALI_STAGING");
+      int ms = (me && *me) ? (atoi(me) > 0 || !strcmp(me, "true")) : (!placed_ok && !fd_alias);
+      const char *pol = drv_id == VK_DRIVER_ID_MESA_PANVK ? (push_ext && has_hc ? "Performance" : "Balanced")
+                      : drv_id == VK_DRIVER_ID_ARM_PROPRIETARY ? ((push_ext && has_hc && v13) ? "Performance" : (push_ext && v12) ? "Balanced" : "Compatibility")
+                      : "N/A";
+      put(&o, "memory.maliStaging=%d\nmali.policy=%s\n", ms ? 1 : 0, pol); }
     vkDestroyInstance(inst, NULL);
     return 0;
 }

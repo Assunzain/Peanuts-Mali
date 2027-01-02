@@ -57,6 +57,8 @@ public final class UsersPage {
     public static UsersPage fill(Activity a, LinearLayout col, boolean wide, Sink sink) {
         UsersPage p = new UsersPage(a, col, wide, sink);
         p.refresh();
+        dev.peanuts.ui.I18n.init(a);
+        dev.peanuts.ui.I18nHelp.translateTree(col);
         return p;
     }
 
@@ -77,6 +79,8 @@ public final class UsersPage {
         });
         p.tail = tail;
         p.refresh();
+        dev.peanuts.ui.I18n.init(a);
+        dev.peanuts.ui.I18nHelp.translateTree(col);
         // on the window's observer only while col is in it: added there for good, every Settings laid out again left one more (and its page) behind
         android.view.ViewTreeObserver.OnWindowFocusChangeListener focus = has -> { if (has && col.isAttachedToWindow()) p.refresh(); };
         col.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -111,6 +115,7 @@ public final class UsersPage {
         }
         if (focus != null) { View f = focus; f.post(f::requestFocus); }
         sink.show("users:" + focused, this::view);
+        dev.peanuts.ui.I18nHelp.translateTree(col);
     }
 
     private UsersPort.User find(String uid) { for (UsersPort.User u : users) if (u.uid.equals(uid)) return u; return null; }
@@ -194,7 +199,7 @@ public final class UsersPage {
         if (!uid.equals(focused)) {
             focused = uid;
             for (Map.Entry<String, View> e : cards.entrySet()) e.getValue().setBackground(cardBg(a, e.getKey().equals(uid)));
-            if (boxHolder != null) { boxHolder.removeAllViews(); boxHolder.addView(box(find(uid))); }
+            if (boxHolder != null) { boxHolder.removeAllViews(); boxHolder.addView(box(find(uid))); dev.peanuts.ui.I18nHelp.translateTree(boxHolder); }
         }
         sink.show("users:" + uid, this::view);
     }

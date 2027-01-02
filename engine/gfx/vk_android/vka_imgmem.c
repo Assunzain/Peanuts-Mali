@@ -17,7 +17,17 @@
 #include <stdlib.h>
 
 #define UNIT 256ull
-#define BLOCK (64ull << 20)
+static uint64_t g_block;
+static uint64_t block_bytes(void) {
+    uint64_t b = __atomic_load_n(&g_block, __ATOMIC_RELAXED);
+    if (!b) {
+        int mb = VKA_ENV("DM_VK_IMGMEM_BLOCK_MB", 64);
+        b = (uint64_t)(mb >= 8 && mb <= 64 && !(mb & (mb - 1)) ? mb : 64) << 20;
+        __atomic_store_n(&g_block, b, __ATOMIC_RELAXED);
+    }
+    return b;
+}
+#define BLOCK block_bytes()
 #define VKA_IMEM_MAX (4ull << 20)            // images of at least 4 MiB keep their own allocation
 typedef struct iblock { struct iblock *next; VkDeviceMemory dm; uint32_t type; vke_list free; } iblock;
 static iblock *g_blocks[VK_MAX_MEMORY_TYPES];
@@ -55,6 +65,28 @@ static int take(iblock *b, uint32_t n, uint32_t al, const VkMemoryRequirements *
 
 // The image's memory (type: the memory type the caller picked from mr's memoryTypeBits): space in a block, or a dedicated allocation as before; bound to the image.
 // VK_SUCCESS, or the Vulkan error with nothing allocated
+// Prefer the fullest eligible block so other blocks can become empty and be released.
+static int by_used(const void *a, const void *b) {
+    uint32_t x = (*(iblock *const *)a)->free.used, y = (*(iblock *const *)b)->free.used;
+    return x < y ? 1 : x > y ? -1 : 0;
+}
+static int place(uint32_t type, uint32_t n, uint32_t al, const VkMemoryRequirements *mr, vka_imem *m) {
+    static int fit = -1;
+    if (fit < 0) fit = VKA_ENV("DM_VK_IMGMEM_FIT", 1);
+    if (!fit) {
+        for (iblock *b = g_blocks[type]; b; b = b->next) if (take(b, n, al, mr, m)) return 1;
+        return 0;
+    }
+    enum { MAXB = 1024 };
+    iblock *o[MAXB];
+    int k = 0;
+    for (iblock *b = g_blocks[type]; b && k < MAXB; b = b->next)
+        if (b->free.units - b->free.used >= n) o[k++] = b;
+    if (k > 1) qsort(o, (size_t)k, sizeof *o, by_used);
+    for (int i = 0; i < k; i++) if (take(o[i], n, al, mr, m)) return 1;
+    return 0;
+}
+
 VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *mr, vka_imem *m) {
     memset(m, 0, sizeof *m);
     if (!sharable(img, type, mr)) return dedicated(img, type, mr, m);
@@ -62,7 +94,7 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
     if (al & (al - 1)) return dedicated(img, type, mr, m);   // (Vulkan alignments are powers of two)
     pthread_mutex_lock(&g_imu);
     int got = 0;
-    for (iblock *b = g_blocks[type]; b && !got; b = b->next) got = take(b, n, al, mr, m);
+    got = place(type, n, al, mr, m);
     pthread_mutex_unlock(&g_imu);
     if (!got) {   // a new block, allocated without the lock; another thread may have added one meanwhile, which is tried first
         iblock *nb = calloc(1, sizeof *nb);
@@ -70,7 +102,7 @@ VkResult vka_imem_bind(VkImage img, uint32_t type, const VkMemoryRequirements *m
         int ok = nb && vke_init(&nb->free, (uint32_t)(BLOCK / UNIT)) && !vk.vkAllocateMemory(V.dev, &ai, NULL, &nb->dm);
         if (nb && !ok) nb->dm = VK_NULL_HANDLE;
         pthread_mutex_lock(&g_imu);
-        for (iblock *b = g_blocks[type]; b && !got; b = b->next) got = take(b, n, al, mr, m);
+        got = place(type, n, al, mr, m);
         if (!got && ok) { nb->type = type; nb->next = g_blocks[type]; g_blocks[type] = nb; S.blocks++; got = take(nb, n, al, mr, m); nb = NULL; }
         if (!ok) S.fail++;
         pthread_mutex_unlock(&g_imu);

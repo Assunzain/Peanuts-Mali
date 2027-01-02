@@ -119,7 +119,7 @@ set_source_files_properties(${HOST}/hle_mod.c PROPERTIES COMPILE_DEFINITIONS "DM
 # engine/gfx without Metal: the NVN front (nvn/*.c), nn::vi, nvdrv, the CPU texture code; the Vulkan replay (engine/gfx/vk_android) answers for the rest
 enable_language(CXX)
 file(GLOB GFX_C CONFIGURE_DEPENDS ${GFX}/*.c ${GFX}/nvn/*.c ${GFX}/tex/*.c ${GFX}/vk_android/*.c)   # vk_android: the NVN → Vulkan replay
-list(APPEND GFX_C ${GFX}/vk_android/vka_bc_dec.cpp)
+list(APPEND GFX_C ${GFX}/vk_android/vka_bc_dec.cpp ${GFX}/vk_android/vka_bc_gpu.c)
 set_source_files_properties(${GFX}/vk_android/vka_bc_dec.cpp PROPERTIES INCLUDE_DIRECTORIES "${TP}/bc_decoder" COMPILE_OPTIONS "-O2")
 # Lossless Scaling frame generation (engine/gfx/vk_android/lsfg, ported from Eden): GPL-3.0-or-later, so a libnxhost.so built with it (the default) is GPL-3.0-or-later as a whole
 # (app/README.md, app/NOTICE.md). -DNX_LSFG=OFF (Gradle -PnxLsfg=false) leaves it out: the rest of nxnative is MIT, and vka_framegen.c then reports "not in this build"

@@ -13,6 +13,7 @@ final class ResScale {
 
     static final String KEY = "res_scale";   // int: the factor in quarters (2 = 0.5x … 8 = 2x); absent: the default (the game's own key: Prefs.gameKey)
     static final int ONE = 4;
+    private static final String MK11_ID = "0100F2200C984000";   // minimum 1x to avoid jagged edges over MK11's dynamic resolution
     private static final int[] QUARTERS = {2, 3, 4, 5, 6, 8};
     private static final String[] NAMES = {"0.5x", "0.75x", "1x (the game's own)", "1.25x", "1.5x", "2x"};
     private static final String[] SHORT = {"0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x"};
@@ -34,8 +35,10 @@ final class ResScale {
 
     static boolean own(Context c, String id) { return Prefs.of(c).contains(Prefs.gameKey(KEY, id)); }
 
+    private static int clamp(String id, int q) { return MK11_ID.equals(id) && q < ONE ? ONE : q; }
+
     /** The factor a game starts with, in quarters */
-    static int quarters(Context c, String id) { return QUARTERS[index(Prefs.of(c).getInt(Prefs.gameKey(KEY, id), global(c)))]; }
+    static int quarters(Context c, String id) { return clamp(id, QUARTERS[index(Prefs.of(c).getInt(Prefs.gameKey(KEY, id), global(c)))]); }
 
     static void set(Context c, String id, Integer quarters) {
         if (quarters == null) Prefs.of(c).edit().remove(Prefs.gameKey(KEY, id)).commit();
@@ -51,17 +54,20 @@ final class ResScale {
     /** The game's row in Picture */
     static Ui.Setting row(MainActivity a, Game g, Runnable done) {
         String id = g.titleId;
+        int minIdx = MK11_ID.equals(id) ? index(ONE) : 0;
+        int count = NAMES.length - minIdx;
         Ui.Setting s = new Ui.Setting(a, "🔍", "Resolution scale", v -> {
-            String[] labels = new String[NAMES.length + 1];
-            labels[0] = "Default (Settings: " + SHORT[index(global(a))] + ")";
-            System.arraycopy(NAMES, 0, labels, 1, NAMES.length);
-            new dev.peanuts.ui.Sheet(a).setTitle("Resolution scale \u00b7 " + g.name).setSingleChoiceItems(labels, own(a, id) ? index(quarters(a, id)) + 1 : 0, (x, w) -> {
-                set(a, id, w == 0 ? null : QUARTERS[w - 1]);
+            String[] labels = new String[count + 1];
+            labels[0] = dev.peanuts.ui.I18n.s("Default") + " (" + dev.peanuts.ui.I18n.s("Settings") + ": " + SHORT[index(clamp(id, global(a)))] + ")";
+            System.arraycopy(NAMES, minIdx, labels, 1, count);
+            int cur = own(a, id) ? Math.max(0, index(quarters(a, id)) - minIdx) + 1 : 0;
+            new dev.peanuts.ui.Sheet(a).setTitle(dev.peanuts.ui.I18n.s("Resolution scale") + " \\u00b7 " + g.name).setSingleChoiceItems(labels, cur, (x, w) -> {
+                set(a, id, w == 0 ? null : QUARTERS[minIdx + w - 1]);
                 x.dismiss();
                 done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton(dev.peanuts.ui.I18n.s("Cancel"), null).show();
         }).value(SHORT[index(quarters(a, id))] + (own(a, id) ? "" : " (default)")).chevron(a);
-        return s.note(NOTE);
+        return s.note(dev.peanuts.ui.I18n.s(MK11_ID.equals(id) ? "Minimum 1x for Mortal Kombat 11 to avoid jagged edges. Above 1x is sharper and heavier. From the next start." : NOTE));
     }
 
     /** Settings › Performance and picture */

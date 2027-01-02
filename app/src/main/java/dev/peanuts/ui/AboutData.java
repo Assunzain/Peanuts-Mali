@@ -8,16 +8,17 @@ package dev.peanuts.ui;
 final class AboutData {
     private AboutData() {}
 
-    static final String REPO = "https://github.com/igawa6/peanuts-native";
+    static final String REPO = "https://github.com/Assunzain/Peanuts-Mali";
     static final String SITE = "https://peanuts-native.dev";   // the website
     static final String MIRROR = "https://git.peanuts-native.dev/igawa6/peanuts-native";   // the project's own Forgejo, kept if GitHub is unavailable
     static final String CONTRIBUTORS = REPO + "/graphs/contributors";
 
     /** The makers: name, project, page */
     static final String[][] MADE_BY = {
-            {"igawa6", "Peanuts Mali Ex.\nPeanuts Native", "https://github.com/igawa6"},
+            {"igawa6", "Peanuts Native", "https://github.com/igawa6"},   
             {"moceure", "Banana Native", "https://git.eden-emu.dev/moceure"},
             {"seedds", "nxnative", "https://github.com/seedds"},
+            {"Zain", "Peanuts Mali", "https://github.com/Assunzain"},
     };
 
     /** The contributors named on the page, ten at most, from release/contributors.tsv; "Everyone on GitHub" has the rest */

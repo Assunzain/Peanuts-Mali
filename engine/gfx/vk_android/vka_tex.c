@@ -8,6 +8,10 @@
 // vka_tex_gw.c (GPU writes into guest memory), vka_tex_upload.c (uploads), vka_tex_sync.c (guest storage and images both ways), vka_tex_desc.c (the descriptor
 // tables and per-draw lookups); what they share: vka_tex_int.h
 #include "vka_tex_int.h"
+#include "vka_bc_dec.h"
+#include "vka_bc_alias.h"
+#include "vka_bc1alpha.h"
+#include <sys/mman.h>
 _Static_assert(VKIF_NVN_TARGET_2D == NVN_TEXTURE_TARGET_2D && VKIF_NVN_FLAGS == (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE)
                && VKIF_NVN_POOL_CPU_NO_ACCESS == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS, "vka_imgfam.h's NVN values");
 
@@ -365,11 +369,11 @@ vka_img *img_create(const tex_t *t, const vka_fmt *f, uint32_t base) {
 // DM_VK_UBWC_RAWVIEW (default 1, every game; found on Xenoblade Chronicles: Definitive Edition): raw uint views of packed 4-byte formats (class_twin) and uncompressed
 // images that hold one (img_create_ rawv). 0: both as before. Read once with the device (restart)
 // Arm Mali AFBC workaround (idea from Valhall Native by NeeKinG, reimplemented via 3decker-NX): Arm's driver can lose track of AFBC state on images kept in
-// VK_IMAGE_LAYOUT_GENERAL when using 10-bit packed formats or mixed-layout view format lists. DM_VK_MALI_NO_AFBC (restart; requires VK_EXT_image_compression_control):
-// 0 = off, 1 = disable AFBC on 10-bit packed / mixed-layout colour or storage targets (default on Arm proprietary), 2 = disable on all uncompressed colour/storage targets.
+// VK_IMAGE_LAYOUT_GENERAL when using 10-bit packed formats, mixed-layout view format lists, or CPU-decoded BCn textures. DM_VK_MALI_NO_AFBC (restart; requires VK_EXT_image_compression_control):
+// 0 = off, 1 = disable AFBC on 10-bit packed / mixed-layout colour or storage targets, 2 = disable on all uncompressed colour/storage targets and CPU-decoded BCn textures (default on Arm proprietary).
 int vka_mali_no_afbc(void) {
     static int v = -1;
-    if (v < 0) { const char *e = getenv("DM_VK_MALI_NO_AFBC"); v = !V.comp_ctl ? 0 : e && *e ? atoi(e) : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 1 : 0; if (v < 0) v = 0; }
+    if (v < 0) { const char *e = getenv("DM_VK_MALI_NO_AFBC"); v = !V.comp_ctl ? 0 : e && *e ? atoi(e) : V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 2 : 0; if (v < 0) v = 0; }
     return v;
 }
 static int is_10bit_pack(VkFormat x) {
@@ -378,7 +382,9 @@ static int is_10bit_pack(VkFormat x) {
 }
 static int mali_no_afbc_wants(const vka_fmt *f, const vka_img *im, VkImageUsageFlags u, const uint32_t *fls, int nfl) {
     int mode = vka_mali_no_afbc();
-    if (mode <= 0 || f->kind > 2 || compressed(f) || !(u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
+    if (mode <= 0 || f->kind > 2) return 0;
+    if (mode >= 2 && V.bc_decode && vka_bc_is_bcn(im->d.format)) return 1;
+    if (compressed(f) || !(u & (VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
     if (mode >= 2 || is_10bit_pack(f->vk) || im->fl.any) return 1;
     for (int k = 0; k < nfl; k++) { VkFormat x = (VkFormat)fls[k];
         if (x != f->vk && x != srgb_twin(f->vk) && x != raw_unorm_twin(f->vk) && srgb_twin(x) != f->vk) return 1; }
@@ -509,7 +515,7 @@ static vka_img *img_create_(const tex_t *t, const vka_fmt *f, uint32_t base, int
     VkResult r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img);
     if (r && no_afbc) { ci.pNext = nicc.pNext; no_afbc = 0; VRED_ONCE("DM_VK_MALI_NO_AFBC: the driver refused an image without AFBC (VkFormat %d, %d): made with AFBC as before", f->vk, r); r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img); }
     if (!r && no_afbc) { static _Atomic unsigned n_na; unsigned c = atomic_fetch_add(&n_na, 1) + 1;
-        if (c <= 4 || !(c & (c - 1))) VLOG("DM_VK_MALI_NO_AFBC=%d: a %ux%u target of VkFormat %d made without AFBC (Arm driver; 10-bit packed or mixed-layout views); %u so far", vka_mali_no_afbc(), im->w, im->h, (int)f->vk, c); }
+        if (c <= 4 || !(c & (c - 1))) VLOG("DM_VK_MALI_NO_AFBC=%d: a %ux%u image of VkFormat %d made without AFBC (Arm driver; uncompressed target or CPU-decoded BCn); %u so far", vka_mali_no_afbc(), im->w, im->h, (int)f->vk, c); }
     if (r && fcand) { fcand = 0; fli.pNext = rawv && V.comp_ctl ? &icc : NULL; ci.pNext = nfl ? &fli : NULL; r = vk.vkCreateImage(V.dev, &ci, NULL, &im->img); }   // (uncompressed refused: no family, as before)
     if (r && res) { VRED_ONCE("sparse residency image of serial %llu: vkCreateImage %d: dense images instead", (unsigned long long)t->serial, r); *why = 2; free(im); return NULL; }
     if (r) { VRED("texture serial %llu %ux%ux%u format %#x (VkFormat %d) levels %u layers %u samples %u: vkCreateImage %d", (unsigned long long)t->serial, im->w, im->h, im->depth, d->format, f->vk, im->levels, im->layers, im->samples, r); free(im); return NULL; }
@@ -1144,11 +1150,25 @@ static _Atomic int g_nbc_sync;   // atomic: draws test it without g_tmu (vka_tex
 static void bc_cancel_locked(vka_img *im) {   // caller holds g_tmu: the forced free in vka_tex_drop_pool drops the queue's reference
     for (int i = 0; i < g_nbc_sync; i++) if (g_bc_sync[i].im == im) g_bc_sync[i].im = NULL;
 }
+static int mali_bc_alias_on(void) { return V.mali_staging && VKA_ENV("DM_VK_MALI_BC_ALIAS", 0); }
+static struct { _Atomic uint64_t cpu_calls, gpu_calls, full, partial, failures; } g_bc_alias;
+void vka_tex_bc_alias_stats(uint64_t *cpu_calls, uint64_t *gpu_calls, uint64_t *full, uint64_t *partial, uint64_t *failures) {
+    if (cpu_calls) *cpu_calls = atomic_load_explicit(&g_bc_alias.cpu_calls, memory_order_relaxed);
+    if (gpu_calls) *gpu_calls = atomic_load_explicit(&g_bc_alias.gpu_calls, memory_order_relaxed);
+    if (full) *full = atomic_load_explicit(&g_bc_alias.full, memory_order_relaxed);
+    if (partial) *partial = atomic_load_explicit(&g_bc_alias.partial, memory_order_relaxed);
+    if (failures) *failures = atomic_load_explicit(&g_bc_alias.failures, memory_order_relaxed);
+}
 static int bc_alias_match(const vka_img *src, const vka_img *dst) {
     if (!src || !dst || src == dst || !src->mem || src->mem != dst->mem) return 0;
-    if (compressed(&src->f) || !compressed(&dst->f) || src->f.bpb != dst->f.bpb) return 0;
-    if (src->levels != dst->levels || src->layers != dst->layers) return 0;
-    uint32_t bw = (dst->w + dst->f.bw - 1) / dst->f.bw, bh = (dst->h + dst->f.bh - 1) / dst->f.bh;
+    int alias_on = mali_bc_alias_on();
+    if (alias_on && V.bc_decode && vka_bc_is_bcn(src->d.format)) return 0;   // decoded pixels do not hold raw BCn blocks
+    int dst_bw = dst->f.bw, dst_bh = dst->f.bh, dst_bpb = dst->f.bpb;
+    if (alias_on && V.bc_decode && vka_bc_is_bcn(dst->d.format)) dst_bpb = nvn_fmt_bpb(dst->d.format, &dst_bw, &dst_bh);
+    int dst_comp = dst_bw > 1 || dst_bh > 1;
+    if (compressed(&src->f) || !dst_comp || src->f.bpb != dst_bpb) return 0;
+    if ((src->levels != dst->levels && !(src->levels < dst->levels && VKA_ENV("DM_VK_BC_ALIAS_LEVELS", 0))) || src->layers != dst->layers) return 0;
+    uint32_t bw = (dst->w + dst_bw - 1) / dst_bw, bh = (dst->h + dst_bh - 1) / dst_bh;
     return src->w == bw && src->h == bh;
 }
 // which queued BC alias writes a draw or dispatch reads (PR #824)
@@ -1285,6 +1305,18 @@ void vka_tex_bc_sync_queue_full(vka_img *im) {
     pthread_mutex_unlock(&g_tmu);
 }
 
+// Readahead texture storage before the first upload; sparse pools are deliberately excluded.
+static void tex_read_ahead(const tex_t *t, uint64_t from) {
+    if (!t->mem || from >= t->L.size || (t->pool && pool_sparse(t->pool)) || !VKA_ENV("DM_VK_TEX_WILLNEED", 1)) return;
+    const uintptr_t pg = 4096, piece = 128u << 10;
+    uintptr_t lo = ((uintptr_t)t->mem + from) & ~(pg - 1);
+    uintptr_t hi = ((uintptr_t)t->mem + t->L.size + pg - 1) & ~(pg - 1);
+    while (lo < hi) {
+        uintptr_t n = hi - lo < piece ? hi - lo : piece;
+        (void)madvise((void *)lo, n, MADV_WILLNEED);
+        lo += n;
+    }
+}
 static int first_mode(const tex_t *t, const vka_fmt *f, int cpu, int rule_cpu) {
     int samples = t->d.samples > 1 ? t->d.samples : 1, vpool = t->pool && pool_sparse(t->pool);
     uint64_t seen; uint8_t *c = samples == 1 && t->mem && !vpool ? gw_content(t->mem, t->L.size, &seen) : NULL;   // the content the mode's "holds data" checks look at
@@ -1719,6 +1751,7 @@ vka_img *vka_tex_get(const tex_t *t, VkCommandBuffer cb) {
             linger_prune_locked();   // lingering images past their frames go (linger_keep)
             vka_tex_prune_locked();
             int cw = cpuw_take(t->serial, 0), tfcw = vksm_del(&g_tfcpuw, t->serial);   // (tfcw: the follow rule's flush mark put it in g_cpuw)
+            tex_read_ahead(t, 0);
             mode = first_mode(t, &f, cw, tfcw);
             tf_new = mode == ST_TRACK && g_tf_rule;   // (the rule alone tracks it: vka_tf_takes)
             soft = !base && soft_want(t, &f, mode);
@@ -1814,6 +1847,8 @@ void vka_tex_drop(vka_img *im) {
     unref_locked(im);
     pthread_mutex_unlock(&g_tmu);
 }
+void vka_tex_hold_recorded(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->rec_holds++; pthread_mutex_unlock(&g_tmu); } }
+void vka_tex_drop_recorded(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); if (im->rec_holds) im->rec_holds--; pthread_mutex_unlock(&g_tmu); vka_tex_drop(im); } }
 vka_img *vka_tex_ref(vka_img *im) { if (im) { pthread_mutex_lock(&g_tmu); im->refs++; im->holds++; im->last_fence = vka_fence_last(); pthread_mutex_unlock(&g_tmu); } return im; }
 void vka_tex_drop_pool(const void *pool) {
     if (!pool) return;
@@ -1870,7 +1905,7 @@ static void linger_prune_locked(void) {
     for (int i = 0; i < g_nlinger; ) if (f > g_linger[i]->linger + LINGER_FRAMES) linger_drop_at(i); else i++;
 }
 static int linger_keep(vka_img *im, const tex_t *t) {   // the texture object's reference, kept: 1
-    static int on = -1; if (on < 0) on = VKA_ENV("DM_VK_TEX_LINGER", 1);
+    static int on = -1; if (on < 0) { on = VKA_ENV("DM_VK_TEX_LINGER", V.driver_id == VK_DRIVER_ID_ARM_PROPRIETARY ? 0 : 1); if (!on) VLOG("DM_VK_TEX_LINGER=0 (default on Arm proprietary Mali driver; avoids stale reused textures)"); }
     static int fresh = -1; if (fresh < 0) fresh = VKA_ENV("DM_VK_TEX_LINGER_FRESH", 1);   // an image the replay has not drawn yet, used this frame (vka_linger.h, issue #1499)
     uint64_t vka_frame(void);
     if (!im || !vkln_keep(on, t->mem != NULL, im->gpu_owned, im->refs, im->linger != 0, fresh, im->mode == ST_ZERO, vka_frame(), im->last_frame)) return 0;

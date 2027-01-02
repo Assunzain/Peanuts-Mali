@@ -19,3 +19,11 @@ static inline int vkbm_put_run(void *arr, size_t sz, size_t cap, int *count, con
     }
     return vkbm_put(a + f, src, l, 1) | moved;
 }
+
+// Buffer-binding cache slot (MaliPeanutGPT 8f398251 via 3decker-NX).
+// DM_VK_MALI_SW_HASH_OPT=1 hashes upper bits so 256-byte-aligned addresses of equal size spread across slots.
+enum { VKBM_SLOTS = 256 };
+static inline uint32_t vkbm_slot(uint64_t addr, uint64_t size, uint64_t storage, int hash) {
+    if (hash) return (uint32_t)((((addr >> 4) ^ (size << 20) ^ storage) * 0x9e3779b97f4a7c15ull) >> 56);
+    return (uint32_t)(((addr * 0x9e3779b97f4a7c15ull) ^ size ^ storage) & (VKBM_SLOTS - 1));
+}

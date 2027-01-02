@@ -216,6 +216,8 @@ public final class TouchPage extends Activity {
         skinRow.value(TouchSkins.label(this, titleId));
         feelRow.value(feelLabel());
         for (Runnable s : sliders) s.run();
+        dev.peanuts.ui.I18n.init(this);
+        dev.peanuts.ui.I18nHelp.translateTree(getWindow().getDecorView());
     }
 
     /** Left stick / Right stick: Fixed, Floating, Hidden (and Swipe for the right one), for every game; the line under it says what the mode does */

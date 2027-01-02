@@ -804,6 +804,8 @@ public final class InGamePanel {
     /** A one menu slides in, on Game (onGame) or on the tab shown last; with the controller (pad) the focus on Game's first row or the panel's */
     private static void show(SidePanel p, GameRows g, boolean onGame, boolean pad) {
         g.refresh();
+        dev.peanuts.ui.I18n.init(p.getContext());
+        dev.peanuts.ui.I18nHelp.translateTree(p);
         if (pad) p.padToggle(); else p.open();
         Rail r = rails.get(p);
         if (onGame && r != null) {

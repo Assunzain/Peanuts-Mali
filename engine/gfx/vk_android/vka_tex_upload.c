@@ -1,6 +1,7 @@
 // Texture uploads from guest storage: tracked, filled, banded and sparse uploads, the parallel upload, zero rows and the same-bytes checks
 #include "vka_tex_int.h"
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 static uint64_t g_rows_up;   // bytes of partial row re-uploads (upload_rows_tracked)
 int mem_any(const uint8_t *p, uint64_t n) { uint64_t i = 0, v; for (; i + 8 <= n; i += 8) { memcpy(&v, p + i, 8); if (v) return 1; } for (; i < n; i++) if (p[i]) return 1; return 0; }
 uint64_t g_st_up[4], g_reup;
@@ -89,7 +90,7 @@ void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb) {   // the sam
 // tbuf (see img_create_ above). A buffer texture's image (img_create_: 2D rows of NVN_TBUF_ROW elements, back to back in the storage as the wrapped fetch assumes): rows [r0, r1) copied from the storage through
 // scratch memory, in pieces of at most 4 MiB; the part of the last row past the storage's end is zeros (the storage holds exactly the elements, nothing past it is read).
 // *nbytes (may be NULL): the bytes copied, added. 0 = no scratch, or no command buffer after a GPU hang (vka_up_point)
-static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes) {
+static int tbuf_rows_copy_ovr(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes, const uint8_t *ovr, size_t ovr_off, size_t ovr_len) {
     size_t pitch = (size_t)im->w * im->f.bpb, size = t->L.size; uint32_t step = pitch ? (uint32_t)((4u << 20) / pitch) : 0; if (!step) step = 1;
     if (r1 > im->h) r1 = im->h;
     for (uint32_t y0 = r0; y0 < r1; y0 += step) {
@@ -97,7 +98,10 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
         vka_span s; if (!vka_scratch(piece, 16, &s)) return 0;
         for (uint32_t y = y0; y < y1; y++) {
             size_t o = (size_t)y * pitch, n = o < size ? (size - o < pitch ? size - o : pitch) : 0;
-            if (n) memcpy(s.ptr + (size_t)(y - y0) * pitch, t->mem + o, n);
+            if (n) {
+                const uint8_t *src = (ovr && o >= ovr_off && o + n <= ovr_off + ovr_len) ? (ovr + (o - ovr_off)) : (t->mem + o);
+                memcpy(s.ptr + (size_t)(y - y0) * pitch, src, n);
+            }
             if (n < pitch) memset(s.ptr + (size_t)(y - y0) * pitch + n, 0, pitch - n);
         }
         VkBufferImageCopy c = {s.off, im->w, y1 - y0, {im->aspect, 0, 0, 1}, {0, (int32_t)y0, 0}, {im->w, y1 - y0, 1}};
@@ -107,26 +111,49 @@ static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint3
     }
     return 1;
 }
+static int tbuf_rows_copy(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint32_t r0, uint32_t r1, uint64_t *nbytes) {
+    return tbuf_rows_copy_ovr(im, t, cb, r0, r1, nbytes, NULL, 0, 0);
+}
 // A linear 2D texture of one level and layer whose pages the CPU wrote between byte lo and hi of its storage: only those rows again (Donkey Kong Bananza's glyph cache,
 // 1024x8192 R8: the whole 8 MB was deswizzled and copied each time a glyph was rasterized into it). 0 = not such a texture (the caller uploads all of it).
 // a buffer texture's rows (img_create_) the same way: one row of pitch bytes each, through tbuf_rows_copy (its last row ends at the storage's end)
-int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
+int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, const uint8_t *ovr, size_t ovr_off, size_t ovr_len, int from_gw) {
     const nvn_texdesc *d = &t->d; const vka_fmt *f = &im->f; int tbuf = d->target == NVN_TEXTURE_TARGET_BUFFER;   // tbuf (see above)
     if (!(im->is_video || tbuf || (d->flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET))) || im->levels > 1 || im->layers > 1 || im->depth > 1 || f->kind >= 3) return 0;
     uint32_t bx = (im->w + f->bw - 1) / f->bw, by = (im->h + f->bh - 1) / f->bh; size_t pitch = (size_t)bx * f->bpb, st = tbuf ? pitch : im->d.stride ? im->d.stride : nvn_tex_linear_stride(d, &t->L, pitch);
     if (st < pitch) return 0;
     uint32_t r0 = (uint32_t)(lo / st), r1 = (uint32_t)((hi + st - 1) / st); if (r1 > by) r1 = by;
     if (r0 >= r1) r0 = 0, r1 = by;
-    im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size);   // stamp, protect, then read (upload_tracked)
-    img_edges_take(im);
-    if (tbuf) { tbuf_rows_copy(im, t, cb, r0, r1, &g_rows_up); return 1; }   // tbuf (see above)
+    int prep_opt = from_gw && V.mali_staging && VKA_ENV("DM_VK_MALI_PREP_OPT", 1);
+    if (!prep_opt && im->track) { im->stamp = nvn_dirty_now(); nvn_dirty_protect(t->mem, t->L.size); }   // stamp, protect, then read (upload_tracked)
+    if (!prep_opt) img_edges_take(im);
+    // Mali texture shadow buffer sync (ported from 3decker-NX): keep only the dirty row span coherent in DM_VK_MALI_STAGING mode.
+    if (V.mali_staging && t->mem && t->L.size && !(prep_opt && !ovr)) {
+        size_t sync_off = (size_t)r0 * st, sync_len = (size_t)(r1 - r0) * st;
+        if (sync_off < t->L.size) {
+            if (sync_off + sync_len > t->L.size) sync_len = t->L.size - sync_off;
+            if (sync_len > 16 * 1024 * 1024) sync_len = 16 * 1024 * 1024;
+            if (sync_len) {
+                if (VKA_ENV("DM_VK_MALI_TEX_SHADOW_SYNC", 1)) vka_mali_sync_to_gpu((uintptr_t)t->mem + sync_off, sync_len);
+                else vka_mali_sync_invalidate_range((uintptr_t)t->mem + sync_off, sync_len);
+            }
+        }
+    }
+    if (tbuf) { tbuf_rows_copy_ovr(im, t, cb, r0, r1, &g_rows_up, ovr, ovr_off, ovr_len); return 1; }   // tbuf (see above)
     vka_span s; if (!vka_scratch(pitch * (r1 - r0), 16, &s)) return 1;
-    for (uint32_t y = r0; y < r1; y++) memcpy(s.ptr + (size_t)(y - r0) * pitch, t->mem + (size_t)y * st, pitch);
+    for (uint32_t y = r0; y < r1; y++) {
+        size_t o = (size_t)y * st;
+        const uint8_t *src = (ovr && o >= ovr_off && o + pitch <= ovr_off + ovr_len) ? (ovr + (o - ovr_off)) : (t->mem + o);
+        memcpy(s.ptr + (size_t)(y - r0) * pitch, src, pitch);
+    }
     uint32_t y0 = r0 * f->bh, y1 = r1 * f->bh > im->h ? im->h : r1 * f->bh;
     VkBufferImageCopy c = {s.off, bx * f->bw, (r1 - r0) * f->bh, {im->aspect, 0, 0, 1}, {0, (int32_t)y0, 0}, {im->w, y1 - y0, 1}};
     vk.vkCmdCopyBufferToImage(cb, s.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     g_rows_up += pitch * (r1 - r0);
     return 1;
+}
+int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi) {
+    return upload_rows_tracked_ovr(im, t, cb, lo, hi, NULL, 0, 0, 0);
 }
 // A dense block-linear 2D texture whose pages the CPU wrote since im->stamp (old): only the bands (one row of GOB blocks, one range of the storage) with a written page
 // (within lo..hi) are deswizzled and copied, runs of them through scratch memory, as upload_sparse_parts does. Splatoon Raiders keeps an 8192x8192 BC5 texture (85.3 MiB with its levels)
@@ -443,7 +470,9 @@ static int up_bc_bands(int (*dec)(int, const uint8_t *, uint8_t *, uint32_t, uin
 static void bc_decode_bands(int fmt, const uint8_t *src, uint8_t *dst, uint32_t w, uint32_t h) {
     int fail = 0;
     uint32_t bpb = fmt == 0x41 || fmt == 0x42 || fmt == 0x45 || fmt == 0x46 || fmt == 0x49 || fmt == 0x4A ? 8 : 16;
-    if (VKA_ENV("DM_VK_MALI_BC_BANDS", 1) && vka_bc_is_bcn(fmt) && up_bc_bands(vka_bc_decode, fmt, bpb, (uint32_t)vka_bc_dst_bpp(fmt), src, dst, w, h, &fail) && !fail) return;
+    int min_px = VKA_ENV("DM_VK_MALI_BC_MIN_PX", 65536);
+    if (min_px < 0) min_px = 0;
+    if (VKA_ENV("DM_VK_MALI_BC_BANDS", 1) && (uint64_t)w * (uint64_t)h >= (uint64_t)min_px && vka_bc_is_bcn(fmt) && up_bc_bands(vka_bc_decode, fmt, bpb, (uint32_t)vka_bc_dst_bpp(fmt), src, dst, w, h, &fail) && !fail) return;
     vka_bc_decode(fmt, src, dst, w, h);
 }
 // The block-linear pieces of a texture of at least DM_VK_UPLOAD_MT_MIN bytes, deswizzled in parallel into their scratch spans and copied; 0 = not taken (the serial path does it)
@@ -526,18 +555,38 @@ static void upload_(vka_img *im, const tex_t *t, VkCommandBuffer cb, uint64_t *n
             return;
         }
         int bc_dec = V.bc_decode && vka_bc_is_bcn(d->format);
+        int bc_gpu = bc_dec && vka_bc_gpu_want(d->format, w, h);
         uint32_t dbpp = bc_dec ? (uint32_t)vka_bc_dst_bpp(d->format) : 0;
         size_t dec_piece = bc_dec ? (size_t)w * h * z * dbpp : piece;
+        VkDeviceSize sc_align = bc_gpu ? vka_bc_gpu_align() : 16;
         for (uint32_t ly = 0; ly < (linear ? 1 : im->layers); ly++) {
-            vka_span s; if (!vka_scratch(dec_piece, 16, &s)) { free(part); return; }
+            vka_span s; if (!vka_scratch(dec_piece, sc_align, &s)) { free(part); return; }
             if (bc_dec) {
-                uint8_t *tmp = malloc(piece);
-                if (!tmp) { free(part); return; }
-                if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(tmp + y * pitch, src + y * stride, pitch); }
-                else if (nvn_deswizzle(d, lv + im->base, ly, src, tmp, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(tmp); free(part); return; }
-                for (uint32_t sz = 0; sz < z; sz++)
-                    bc_decode_bands(d->format, tmp + (size_t)sz * pitch * by, s.ptr + (size_t)sz * w * h * dbpp, w, h);
-                free(tmp);
+                int gpu_ok = 0;
+                if (bc_gpu) {
+                    vka_span s_in;
+                    if (vka_scratch(piece, sc_align, &s_in)) {
+                        int dsw_bad = 0;
+                        if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(s_in.ptr + y * pitch, src + y * stride, pitch); }
+                        else if (nvn_deswizzle(d, lv + im->base, ly, src, s_in.ptr, pitch)) { dsw_bad = 1; VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); }
+                        if (dsw_bad) { free(part); return; }
+                        gpu_ok = vka_bc_gpu_dispatch(cb, d->format, s_in.buf, s_in.off, piece, s.buf, s.off, dec_piece, w, h, z, bx, by);
+                        if (!gpu_ok) {
+                            for (uint32_t sz = 0; sz < z; sz++)
+                                bc_decode_bands(d->format, s_in.ptr + (size_t)sz * pitch * by, s.ptr + (size_t)sz * w * h * dbpp, w, h);
+                            gpu_ok = 1;
+                        }
+                    }
+                }
+                if (!gpu_ok) {
+                    uint8_t *tmp = malloc(piece);
+                    if (!tmp) { free(part); return; }
+                    if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(tmp + y * pitch, src + y * stride, pitch); }
+                    else if (nvn_deswizzle(d, lv + im->base, ly, src, tmp, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(tmp); free(part); return; }
+                    for (uint32_t sz = 0; sz < z; sz++)
+                        bc_decode_bands(d->format, tmp + (size_t)sz * pitch * by, s.ptr + (size_t)sz * w * h * dbpp, w, h);
+                    free(tmp);
+                }
             } else {
                 if (linear) { for (uint32_t y = 0; y < by; y++) memcpy(s.ptr + y * pitch, src + y * stride, pitch); }
                 else if (nvn_deswizzle(d, lv + im->base, ly, src, s.ptr, pitch)) { VRED_ONCE("texture serial %llu format %#x target %d: no CPU deswizzle", (unsigned long long)t->serial, d->format, d->target); free(part); return; }

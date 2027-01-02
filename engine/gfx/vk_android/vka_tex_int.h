@@ -139,6 +139,7 @@ int img_by_mem(const void *a, const void *b);
 void gml_poll(void);
 void watch_scan(VkCommandBuffer cb);
 uint8_t *gw_content(const uint8_t *mem, uint64_t n, uint64_t *seen);
+uint8_t *gw_content_slice(const uint8_t *mem, uint64_t full_n, size_t slice_off, size_t slice_len, uint64_t w_seq, uint64_t *seen);
 // vka_tex_upload.c
 int mem_any(const uint8_t *p, uint64_t n);
 extern uint64_t g_reup;
@@ -150,6 +151,7 @@ int img_edges_clean(vka_img *im);
 void upload_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb);
 void upload_fill(vka_img *im, const tex_t *t, VkCommandBuffer cb);
 int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi);
+int upload_rows_tracked_ovr(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, const uint8_t *ovr, size_t ovr_off, size_t ovr_len, int from_gw);
 int upload_bands_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, size_t lo, size_t hi, uint64_t old);
 void upload_sparse(vka_img *im, VkCommandBuffer cb, int all);
 void sparse_bind(vka_img *im, VkCommandBuffer cb, int all);

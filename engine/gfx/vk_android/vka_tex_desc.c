@@ -1,6 +1,7 @@
 // The texture and sampler pools as descriptor tables: registration, the per-draw ID lookups and their memo, views, samplers, pool reads (DM_VK_POOL_FB)
 #include "vka_tex_int.h"
 #include "vka_astcmode.h"
+#include "vka_imgholds.h"
 treg_ent *g_tpage[TREG_PAGES]; unsigned g_torigin[TREG_PAGES]; int g_ntreg;   // the texture registry (vka_treg.h)
 // Remakes of images with a view format their list lacks, pending until a draw outside a pass (img_relist, below). Under g_tmu
 static vkrl g_rl;
@@ -514,7 +515,18 @@ static int img_storage_upgrade(vka_img *im, VkCommandBuffer cb, VkFormat need) {
     // compute pass's first storage binding of an image a companion was reading was dropped for that pass
     // t_decl_remake: the declared-format remake (vka_tex_id_view_decl_remake) also takes an image the present holds (the window targets, held by their frame slot
     // until it is reused): the swap keeps the old VkImage and its views while any hold stands (zold), which is what the present's recorded blit needs
-    if (!cb || !storage_able(im, need) || im->holds - (int)im->rb_holds > 1 + t_decl_remake) return 0;
+    int held_ok = VKA_ENV("DM_VK_IMG_UPGRADE_HELD", 0) != 0;
+    if (!cb || !storage_able(im, need)) return 0;
+    if (!vkih_may_remake(im->holds, im->rb_holds, im->rec_holds, held_ok, t_decl_remake)) {
+        static int put_off_said;
+        if (put_off_said < 8) {
+            put_off_said++;
+            VLOG("texture serial %llu %ux%u flags %#x: storage remake put off (holds %d, recorded %d, readback %d; frame %u)%s",
+                 (unsigned long long)im->serial, im->w, im->h, im->d.flags, im->holds - 1, (int)im->rec_holds, (int)im->rb_holds, (unsigned)vka_frame(),
+                 held_ok ? "" : "; DM_VK_IMG_UPGRADE_HELD=1 takes the recorded ones");
+        }
+        return 0;
+    }
     tex_t t = {0}; t.serial = im->serial; t.mem = im->mem; t.d = im->d; t.d.flags |= NVN_TEXTURE_FLAGS_IMAGE; t.L = im->L;
     vka_img *n = img_create(&t, &im->f, im->base);
     if (!n) return 0;
@@ -1331,7 +1343,8 @@ int vka_tex_id_storage_pending(int id) {
     pthread_mutex_lock(&g_tmu);
     const treg_ent *te = treg_lookup(id);
     smap_ent *e = id > 0 && te->t.serial ? map_get(te->t.serial) : NULL;
-    int r = e && e->im && ((!(e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(e->im, VK_FORMAT_UNDEFINED) && !(e->im->holds - (int)e->im->rb_holds)) || e->im->m.z || e->im->rsc);   // (a zero-shared image gets memory of its own: outside the pass too)   // rsc (a scaled image is made 1x for the binding: outside the pass too); - rb_holds: a texture readback's hold does not put the upgrade off (img_storage_upgrade), so the pass is ended for it as for an image nobody holds
+    int held_ok = VKA_ENV("DM_VK_IMG_UPGRADE_HELD", 0) != 0;
+    int r = e && e->im && ((!(e->im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && storage_able(e->im, VK_FORMAT_UNDEFINED) && !vkih_blocking(e->im->holds, e->im->rb_holds, e->im->rec_holds, held_ok)) || e->im->m.z || e->im->rsc);   // (a zero-shared image gets memory of its own: outside the pass too)   // rsc (a scaled image is made 1x for the binding: outside the pass too); - rb_holds: a texture readback's hold does not put the upgrade off (img_storage_upgrade), so the pass is ended for it as for an image nobody holds
     pthread_mutex_unlock(&g_tmu);
     return r;
 }

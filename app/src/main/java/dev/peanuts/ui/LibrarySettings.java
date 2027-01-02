@@ -284,28 +284,28 @@ public final class LibrarySettings {
         if (a == null || keysRow == null) return;
         keysRow.value(keysValue(a));
         fontsRow.value(fontsValue(a, "Used by games and companions. Missing characters in Android's fonts can prevent a game from starting."));
-        if (directNspRow != null) directNspRow.value(PeanutsPrefs.directNsp(a)
+        if (directNspRow != null) directNspRow.value(I18nHelp.note(PeanutsPrefs.directNsp(a)
                 ? "On: no .nup copy for NSP and XCI"
-                : "Off: imports into a .nup copy");
-        if (companionsRow != null) companionsRow.value(companionsValue(a));
+                : "Off: imports into a .nup copy"));
+        if (companionsRow != null) companionsRow.value(I18nHelp.note(companionsValue(a)));
         if (homeViewRow != null) homeViewRow.value(HomeViews.NAMES[HomeViews.of(PeanutsPrefs.homeView(a))]);
         if (themeRow != null) themeRow.value(Themes.name(Themes.current(a)));
-        if (hapticsRow != null) hapticsRow.value(PeanutsPrefs.hapticsOff(a) ? "Off. Tap to follow the system's touch feedback setting again."
-                : "System: follows Android's touch feedback setting. Tap to turn the app's own haptics off.");
-        if (motionRow != null) motionRow.value(PeanutsPrefs.motionReduced(a) ? "Reduced: fades and progress only. Tap to follow the system's animation setting again."
-                : "System: follows Android's animation setting. Tap for reduced motion (fades and progress only).");
-        if (soundsRow != null) soundsRow.value(Sounds.on(a) ? "On: soft sounds for each step, choice and Play. Silent when Android's touch sounds are off or the phone is on silent."
-                : "Off. Tap for soft sounds on each step, choice and Play, here and in the in-game menus.");
+        if (hapticsRow != null) hapticsRow.value(I18nHelp.note(PeanutsPrefs.hapticsOff(a) ? "Off. Tap to follow the system's touch feedback setting again."
+                : "System: follows Android's touch feedback setting. Tap to turn the app's own haptics off."));
+        if (motionRow != null) motionRow.value(I18nHelp.note(PeanutsPrefs.motionReduced(a) ? "Reduced: fades and progress only. Tap to follow the system's animation setting again."
+                : "System: follows Android's animation setting. Tap for reduced motion (fades and progress only)."));
+        if (soundsRow != null) soundsRow.value(I18nHelp.note(Sounds.on(a) ? "On: soft sounds for each step, choice and Play. Silent when Android's touch sounds are off or the phone is on silent."
+                : "Off. Tap for soft sounds on each step, choice and Play, here and in the in-game menus."));
         if (smoothRow != null) {
             boolean on = dev.peanuts.smooth.Smooth.on(a);
-            smoothRow.value(dev.peanuts.smooth.SmoothItems.rowLine(on, dev.peanuts.smooth.Smooth.picked(a)));
+            smoothRow.value(I18nHelp.note(dev.peanuts.smooth.SmoothItems.rowLine(on, dev.peanuts.smooth.Smooth.picked(a))).toString());
             if (smoothBox != null) smoothBox.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);   // the page grows under the switch while it is on
         }
-        if (mixAudioRow != null) mixAudioRow.value(PeanutsPrefs.mixAudio(a)
+        if (mixAudioRow != null) mixAudioRow.value(I18nHelp.note(PeanutsPrefs.mixAudio(a)
                 ? "On: music or a video keeps playing beside the game."
-                : "Off: starting a game pauses music or a video.");
-        if (devRow != null) devRow.value(dev.peanuts.smooth.DevView.on(a) ? "On: messages for testers and the in-game menu's tool words show. Tap to turn them off."
-                : "Off: no messages for testers, and the in-game menu in plain words. The log keeps them. Tap to show them.");
+                : "Off: starting a game pauses music or a video."));
+        if (devRow != null) devRow.value(I18nHelp.note(dev.peanuts.smooth.DevView.on(a) ? "On: messages for testers and the in-game menu's tool words show. Tap to turn them off."
+                : "Off: no messages for testers, and the in-game menu in plain words. The log keeps them. Tap to show them."));
         if (swapRow != null) swapRow.value(PeanutsPrefs.swapScreens(a)
                 ? "On: games start on the other screen, the companion is on this one. Tap to swap back. Takes effect at the next game start."
                 : "Off: games start on this screen, the companion is on the other one. Tap to swap, for a clip-on top screen. Takes effect at the next game start.");

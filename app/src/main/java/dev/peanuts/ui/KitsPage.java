@@ -259,6 +259,8 @@ public final class KitsPage extends Activity {
         if (run != null) all.say(run[1] == 1 ? "Working" : "Updating " + run[0] + " of " + run[1], "Tap to stop", 0, true, run[2]);
         else all.say("Update all", offline ? "Needs internet" : ups == 0 ? "Nothing to do" : ups == 1 ? "1 ready" : ups + " ready", ups > 0 && !offline ? R.color.pn_accent : 0, false, -1);
         banner();
+        I18n.init(this);
+        for (Tile tl : new Tile[] {check, download, file, all}) I18nHelp.translateTree(tl);
     }
 
     private String checked() {
@@ -480,6 +482,9 @@ public final class KitsPage extends Activity {
         int here = 0;
         for (KitShelf.Item i : items) if (i.have != null || i.here) here++;
         count.setText(items.isEmpty() ? "" : here + " of " + items.size() + " on this device");
+        I18n.init(this);
+        I18nHelp.translateTree(filters);
+        I18nHelp.translateTree(count);
     }
 
     private static boolean isIn(View v, View group) {
@@ -519,12 +524,14 @@ public final class KitsPage extends Activity {
             if (heads && (k == 0 || l.get(k - 1).mine != i.mine)) {
                 TextView h = PUi.section(this, i.mine ? "My games" : "Games you do not have yet");
                 h.setPadding(PUi.dp(this, 10), PUi.dp(this, k == 0 ? 8 : 16), 0, PUi.dp(this, 4));
+                I18nHelp.translateTree(h);
                 list.addView(h);
             }
             KitRow r = new KitRow(this, i, false, this::load);
             r.setTag(i.titleId);
             if (offline) r.offline(true);
             if (removing) r.removing(true);
+            I18nHelp.translateTree(r);
             list.addView(r, PUi.fill());
             if (i.titleId.equals(focus)) { View v = r.getChildAt(part); (v != null && v.isFocusable() && v.getVisibility() == View.VISIBLE ? v : r.getChildAt(0)).requestFocus(); }
         }
@@ -545,6 +552,7 @@ public final class KitsPage extends Activity {
         u.setPadding(0, 0, 0, PUi.dp(this, 30));
         list.addView(t, PUi.fill());
         list.addView(u, PUi.fill());
+        I18nHelp.translateTree(list);
     }
 
     /** What stands in the way, in one line with the way on: no internet, or what the last run left out */

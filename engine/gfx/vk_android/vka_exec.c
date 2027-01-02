@@ -19,6 +19,7 @@
 #include "vka_warmnote.h"
 #include "vka_rcgpu.h"   // DM_VK_RC_GPU
 #include "vka_bc_dec.h"
+#include "vka_bc_gpu.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -886,6 +887,33 @@ void gpb_finish(void) {
 void gpb_present_flush(void);
 void vka_pso_pause(int on);
 void gpb_drain(void) { vka_pso_pause(1); vka_pso_save(1); gpb_present_flush(); gpb_finish(); if (vka_ok()) vka_queue_idle(); }
+// Mali fence/batch readback helpers (ported from 3decker-NX): prefer waiting on a single readback fence or targeted gw fence over a full queue idle.
+static VkFence g_readback_fence;
+static uint64_t g_readback_safe_seq;
+static int vka_mali_readback_need_wait(uint64_t addr, uint64_t span) {
+    if (!V.mali_staging || !span) return 0;
+    if (VKA_ENV("DM_VK_MALI_BATCH_READBACK", 1)) {
+        int need_flush = 0; uint64_t wait_fence = 0;
+        return vka_tex_gw_pending_fence(addr, span, g_readback_safe_seq, &need_flush, &wait_fence);
+    }
+    return vka_tex_gw_since(addr, span, g_readback_safe_seq);
+}
+static void vka_mali_readback_wait_cb(VkCommandBuffer cb, uint64_t seq_now) {
+    if (VKA_ENV("DM_VK_MALI_FENCE_READBACK", 1) && !vka_hung()) {
+        if (!g_readback_fence) {
+            VkFenceCreateInfo fi = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            if (vk.vkCreateFence(V.dev, &fi, NULL, &g_readback_fence)) g_readback_fence = VK_NULL_HANDLE;
+        }
+        if (g_readback_fence) {
+            vk.vkResetFences(V.dev, 1, &g_readback_fence);
+            if (!vka_submit_fence(cb, 0, g_readback_fence, 0)) {
+                if (!vk.vkWaitForFences(V.dev, 1, &g_readback_fence, VK_TRUE, vka_hang_ns())) g_readback_safe_seq = seq_now;
+                return;
+            }
+        }
+    }
+    if (vka_queue_idle()) g_readback_safe_seq = seq_now;
+}
 
 // ---------- Buffers ----------
 static void buf_copy(uint64_t src, uint64_t dst, uint64_t n) {
@@ -1288,20 +1316,44 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
             size_t grid_w = (size_t)((c->r.width + f->bw - 1) / f->bw);
             size_t packed_pitch = grid_w * f->bpb;
             size_t packed_slice = packed_pitch * rows;
+            size_t packed_total = packed_slice * (size_t)nz;
             size_t slice_dec = (size_t)c->r.width * (size_t)c->r.height * dst_bpp;
             size_t dec_span = slice_dec * (size_t)nz;
+            int bc_gpu = vka_bc_gpu_want(im->d.format, (uint32_t)c->r.width, (uint32_t)c->r.height);
+            VkDeviceSize sc_align = bc_gpu ? vka_bc_gpu_align() : 16;
             vka_span s_dec = {0};
-            if (!vka_scratch(dec_span, 16, &s_dec)) { free(bc_src); return; }
-            uint8_t *tmp_slice = (row != packed_pitch) ? malloc(packed_slice) : NULL;
-            for (int z = 0; z < nz; z++) {
-                const uint8_t *slice_src = bc_src + (size_t)z * img;
-                if (tmp_slice) {
-                    for (size_t y = 0; y < rows; y++) memcpy(tmp_slice + y * packed_pitch, slice_src + y * row, packed_pitch);
-                    slice_src = tmp_slice;
+            if (!vka_scratch(dec_span, sc_align, &s_dec)) { free(bc_src); return; }
+            int gpu_ok = 0;
+            if (bc_gpu) {
+                vka_span s_in = {0};
+                if (vka_scratch(packed_total, sc_align, &s_in)) {
+                    for (int z = 0; z < nz; z++) {
+                        const uint8_t *slice_src = bc_src + (size_t)z * img;
+                        uint8_t *dst_in = s_in.ptr + (size_t)z * packed_slice;
+                        if (row != packed_pitch) {
+                            for (size_t y = 0; y < rows; y++) memcpy(dst_in + y * packed_pitch, slice_src + y * row, packed_pitch);
+                        } else {
+                            memcpy(dst_in, slice_src, packed_slice);
+                        }
+                    }
+                    gpu_ok = vka_bc_gpu_dispatch(g_cb, im->d.format, s_in.buf, s_in.off, packed_total,
+                                                 s_dec.buf, s_dec.off, dec_span,
+                                                 (uint32_t)c->r.width, (uint32_t)c->r.height, (uint32_t)nz,
+                                                 (uint32_t)grid_w, (uint32_t)rows);
                 }
-                vka_bc_decode(im->d.format, slice_src, s_dec.ptr + (size_t)z * slice_dec, (uint32_t)c->r.width, (uint32_t)c->r.height);
             }
-            free(tmp_slice);
+            if (!gpu_ok) {
+                uint8_t *tmp_slice = (row != packed_pitch) ? malloc(packed_slice) : NULL;
+                for (int z = 0; z < nz; z++) {
+                    const uint8_t *slice_src = bc_src + (size_t)z * img;
+                    if (tmp_slice) {
+                        for (size_t y = 0; y < rows; y++) memcpy(tmp_slice + y * packed_pitch, slice_src + y * row, packed_pitch);
+                        slice_src = tmp_slice;
+                    }
+                    vka_bc_decode(im->d.format, slice_src, s_dec.ptr + (size_t)z * slice_dec, (uint32_t)c->r.width, (uint32_t)c->r.height);
+                }
+                free(tmp_slice);
+            }
             free(bc_src);
             VkBufferImageCopy rg_dec[64]; int nd = 0;
             for (int z = 0; z < (is3d ? 1 : nz) && nd < 64; z++)

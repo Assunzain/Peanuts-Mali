@@ -125,6 +125,47 @@ final class SetupPage {
      * peanut with it; only the step's part is built again, when what it shows changed ({@link #signature}), and with a short fade when it is another step.
      * A controller's focus stays on the same choice, or goes to the screen's target on another step
      */
+    private static boolean langPicked(Activity a) {
+        return a.getSharedPreferences("peanuts_i18n", Activity.MODE_PRIVATE).getBoolean("setup_lang_done", false);
+    }
+
+    private static void markLangPicked(Activity a) {
+        a.getSharedPreferences("peanuts_i18n", Activity.MODE_PRIVATE).edit().putBoolean("setup_lang_done", true).commit();
+    }
+
+    private static void languageGate(Activity a, LinearLayout page, boolean wide) {
+        if (wide) page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 1));
+        TextView over = PUi.small(a, "LANGUAGE / BAHASA");
+        PUi.add(page, over, wide ? 0 : 14);
+        TextView q = PUi.text(a, "Choose your language", 28, R.color.pn_text, 800);
+        q.setAccessibilityHeading(true);
+        PUi.add(page, q, 4);
+        PUi.add(page, PUi.text(a, "Pilih bahasa yang ingin kamu gunakan di Peanuts Mali. Kamu bisa mengubahnya lagi nanti di Pengaturan.", 15, R.color.pn_text_2, 400), 8);
+        LinearLayout card = PUi.add(page, PUi.listCard(a), 18);
+        String cur = I18n.stored(a);
+        for (int i = 0; i < I18n.CODES.length; i++) {
+            final String code = I18n.CODES[i];
+            final String label = I18n.LABELS[i];
+            boolean selected = code.equals(cur);
+            PUi.Setting row = new PUi.Setting(a, "", label, Haptics.on(Haptics.Word.TICK, v -> {
+                I18n.set(a, code);
+                shown = null;
+                Library.changed(a);
+            })).value(selected ? "✓" : "");
+            if (selected) row.view.setBackground(PUi.round(PUi.col(a, R.color.pn_tint), PUi.dp(a, 14), PUi.col(a, R.color.pn_primary), PUi.dp(a, 2)));
+            card.addView(row.view);
+        }
+        page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 2));
+        View go = primary = main(a, "Continue / Lanjutkan", null, v -> {
+            markLangPicked(a);
+            shown = null;
+            Library.changed(a);
+        });
+        LinearLayout.LayoutParams lp = wide ? PUi.wrap() : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        PUi.add(page, go, 14, lp);
+        if (wide) page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 1));
+    }
+
     static void fill(Activity a, LinearLayout box) {
         if (a != owner) { root = null; peanut = null; waitTimed = false; covering = false; }   // another window: built for it
         owner = a;
@@ -136,7 +177,9 @@ final class SetupPage {
         android.content.res.Configuration cf = a.getResources().getConfiguration();
         boolean wide = cf.screenWidthDp >= WIDE_DP && cf.screenWidthDp > cf.screenHeightDp;   // side by side on a landscape screen; a tablet held upright stacks, as a phone
         String screenNow = cf.screenWidthDp + "x" + cf.screenHeightDp;
+        I18n.init(a);
         if (root == null || !screenNow.equals(builtFor)) build(a, cf, wide, screenNow);
+        I18nHelp.translateTree(root);
         boolean back = root.getParent() != box;
         if (back) {   // Home built its box again (upstream's refresh empties it): the same page back in it
             if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
@@ -146,7 +189,8 @@ final class SetupPage {
         }
         boolean other = s != shownStep;
         if (other) moved = true;
-        String sig = signature(a, s, st);
+        boolean pickLang = s == Step.WELCOME && !langPicked(a);
+        String sig = (pickLang ? "LANG:" + I18n.stored(a) + ":" : "") + signature(a, s, st);
         if (!sig.equals(shown)) {
             Step was = shownStep;
             shown = sig;
@@ -157,7 +201,9 @@ final class SetupPage {
             primary = null;
             firstChoice = null;
             drawnWithAccess = Environment.isExternalStorageManager();
-            screen(a, fresh, s, st, wide);
+            if (pickLang) languageGate(a, fresh, wide);
+            else screen(a, fresh, s, st, wide);
+            I18nHelp.translateTree(fresh);
             BottomScreen.setup(a, explain(a, s, st));
             View lead = firstChoice != null ? firstChoice : primary;
             if (lead != null) lead.setFocusedByDefault(true);   // a controller's first press lands here, not on the page (as Home's first cover)
@@ -450,7 +496,7 @@ final class SetupPage {
 
     private static String line(Activity a, Step s, SetupSteps.State st) {
         switch (s) {
-            case WELCOME: return "Your own Switch games, built for this device. Five short steps: file access, your keys, your firmware, your games and their updates.";
+            case WELCOME: return "Your own Switch games, built specifically for your Mali device. Five short steps: file access, your keys, your firmware, your games and their updates.";
             case ACCESS: return "The app reads your games and your firmware where you keep them, on this device or an SD card. Android asks for this once.";
             case KEYS: return "The prod.keys of your own console. The app opens NSP and XCI files with them; they never leave this device.";
             case FIRMWARE: return "Games take their fonts from it, Miis their parts. The same version as your keys.";

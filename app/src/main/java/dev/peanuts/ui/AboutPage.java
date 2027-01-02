@@ -65,6 +65,7 @@ final class AboutPage {
     }
 
     private static void render(Activity a, LinearLayout body, boolean wide, CharSequence buildTag, Runnable update, Runnable faq) {
+        SettingsPage.resetAnimations(body);
         body.removeAllViews();
         field = null;
         switch (tab) {
@@ -73,6 +74,9 @@ final class AboutPage {
             case 3: licenses(a, body, wide); break;
             default: overview(a, body, wide, buildTag, update, faq);
         }
+        I18n.init(a);
+        I18nHelp.translateTree(body);
+        SettingsPage.redrawAfterSwap(body);
         View first = tab == 1 && body.getChildCount() > 1 ? SettingsPage.firstClickable(body.getChildAt(1)) : null;   // Games: the first chip, not the search field (Y goes there)
         if (first == null) first = SettingsPage.firstClickable(body);   // a controller: right from the sidebar, or down from the tabs, lands here (Overview: Check for updates)
         if (first == null) return;
@@ -111,9 +115,7 @@ final class AboutPage {
         PUi.add(info, what, 12);
         Flow buttons = new Flow(a, PUi.dp(a, 8));
         buttons.addView(PUi.button(a, "Check for updates", PUi.Kind.PRIMARY, v -> update.run()));
-        buttons.addView(PUi.button(a, "Website", PUi.Kind.TONAL, v -> open(a, AboutData.SITE)));
         buttons.addView(PUi.button(a, "GitHub", PUi.Kind.TONAL, v -> open(a, AboutData.REPO)));
-        buttons.addView(PUi.button(a, "Forgejo", PUi.Kind.TONAL, v -> open(a, AboutData.MIRROR)));
         buttons.addView(PUi.button(a, "Questions and answers", PUi.Kind.TONAL, v -> faq.run()));
         PUi.add(info, buttons, 14);
         View cracked = crackedCard(a, wide);
@@ -343,7 +345,9 @@ final class AboutPage {
 
     /** The cards, as many side by side as fit at about 220 dp each */
     private static void grid(Activity a, LinearLayout grid, boolean wide, List<Shown> games, List<TextView> chips) {
+        SettingsPage.resetAnimations(grid);
         grid.removeAllViews();
+        SettingsPage.redrawAfterSwap(grid);
         int avail = SettingsPage.paneDp(a);
         int cols = Math.max(1, Math.min(3, avail / 220));
         LinearLayout row = null;

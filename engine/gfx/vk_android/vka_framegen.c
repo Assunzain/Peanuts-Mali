@@ -177,7 +177,7 @@ static int load(void) {
 static void teardown(void) {
     if (!F.built && !F.out[0]) return;
     vka_queue_idle();   // (a CPU wait: a gate holding the queue opens, vka_dev.c)
-    for (int i = 0; i < NFG; i++) if (F.fr[i].held) { vka_tex_drop(F.fr[i].held); F.fr[i].held = NULL; }
+    for (int i = 0; i < NFG; i++) if (F.fr[i].held) { vka_tex_drop_recorded(F.fr[i].held); F.fr[i].held = NULL; }
     if (F.be) F.be->free();
     F.built = 0;
     for (int i = 0; i < LSFG_MAX_GENERATIONS; i++) {
@@ -395,7 +395,7 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
             return 0;
         }
     }
-    if (F.fr[k].held) { vka_tex_drop(F.fr[k].held); F.fr[k].held = NULL; }
+    if (F.fr[k].held) { vka_tex_drop_recorded(F.fr[k].held); F.fr[k].held = NULL; }
     vk.vkResetFences(V.dev, 1, &F.fr[k].fence);
     VkCommandBuffer cb = F.fr[k].cb; vk.vkResetCommandBuffer(cb, 0);
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -426,12 +426,12 @@ int vka_fg_frame(uint64_t serial, const int *crop, double period, uint64_t fence
     if (vka_hung()) { vka_tex_drop(im); F.fr[k].submitted = 0; F.count = count; F.warm_streak = 0; F.pacer.issued = 0; F.prev_ng = 0; return 0; }
     pthread_mutex_lock(&V.qmu); VkResult r = vk.vkQueueSubmit(V.q, 1, &si, F.fr[k].fence); pthread_mutex_unlock(&V.qmu);
     F.fr[k].submitted = r == VK_SUCCESS;   // teardown can release the held image without changing the fence
-    F.fr[k].held = im;   // the window texture stays alive until this submission is done
+    vka_tex_hold_recorded(im); F.fr[k].held = im;   // the window texture stays alive until this submission is done
     if (r == VK_ERROR_DEVICE_LOST) { vka_device_lost("a frame generation submission"); return 0; }
     if (r) {
         static _Atomic int n; if (atomic_fetch_add(&n, 1) < 8) VRED("frame generation submission %d", r);
         // No work will signal the reset fence or fill this input. Leave the slot idle and retry the same input index on the next game frame.
-        vka_tex_drop(im); F.fr[k].held = NULL;
+        vka_tex_drop_recorded(im); F.fr[k].held = NULL;
         F.count = count; F.warm_streak = 0; F.pacer.issued = 0; ng = 0;
     }
     { static int last, left; int d = VKA_ENV("DM_LSFG_DUMP", 0);   // (see fg_dump)

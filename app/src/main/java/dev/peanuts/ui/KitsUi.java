@@ -261,7 +261,7 @@ final class KitsUi {
         String s = updates == 0 ? "" : updates == 1 ? "1 update" : updates + " updates";
         if (signed > 0) s += (s.isEmpty() ? "" : ", and ") + (signed == 1 ? "a signed kit for a file of yours" : signed + " signed kits for files of yours");
         if (!s.isEmpty()) return s;
-        return PnkFeedClient.feedAllowed(a) ? "What builds your games, up to date" : "What builds your games. New ones are not looked for";
+        return I18nHelp.note(PnkFeedClient.feedAllowed(a) ? "What builds your games, up to date" : "What builds your games. New ones are not looked for").toString();
     }
 
     // ---- In-memory .pnk feed cache (zero UI-thread disk/JSON I/O) ----
