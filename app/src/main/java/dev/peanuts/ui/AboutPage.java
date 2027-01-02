@@ -73,6 +73,8 @@ final class AboutPage {
             case 3: licenses(a, body, wide); break;
             default: overview(a, body, wide, buildTag, update, faq);
         }
+        I18n.init(a);
+        I18nHelp.translateTree(body);
         View first = tab == 1 && body.getChildCount() > 1 ? SettingsPage.firstClickable(body.getChildAt(1)) : null;   // Games: the first chip, not the search field (Y goes there)
         if (first == null) first = SettingsPage.firstClickable(body);   // a controller: right from the sidebar, or down from the tabs, lands here (Overview: Check for updates)
         if (first == null) return;
