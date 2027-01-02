@@ -265,6 +265,32 @@ public final class I18nHelp {
         NOTES.put("Arrange screens", "Atur posisi layar");
         NOTES.put("Stretch", "Regangkan");
         NOTES.put("Fit", "Pas");
+
+        // DriverActivity
+        NOTES.put("On this phone", "Di perangkat ini");
+        NOTES.put("Add a driver", "Tambah driver");
+        NOTES.put("From a file", "Dari file");
+        NOTES.put("In the app's driver folder.", "Ada di folder driver aplikasi.");
+        NOTES.put("Install", "Pasang");
+        NOTES.put("Remove", "Hapus");
+        NOTES.put("Try again", "Coba lagi");
+        NOTES.put("Show older releases", "Tampilkan rilis lama");
+
+        // UpdatePage
+        NOTES.put("Update", "Pembaruan");
+        NOTES.put("What's new", "Yang baru");
+        NOTES.put("You can leave this page. The download goes on while the app is open.",
+                "Kamu bisa meninggalkan halaman ini. Unduhan tetap berjalan selama aplikasi terbuka.");
+        NOTES.put("The notes could not be shown. They are on the release page.",
+                "Catatan rilis tidak dapat ditampilkan. Lihat langsung di halaman rilis.");
+
+        // UsersPage
+        NOTES.put("Add a user", "Tambah pengguna");
+        NOTES.put("Change picture", "Ganti foto");
+        NOTES.put("Show saves", "Lihat save");
+        NOTES.put("Remove user", "Hapus pengguna");
+        NOTES.put("No saves yet. Each game keeps a save for every user.",
+                "Belum ada save. Tiap game menyimpan save terpisah untuk setiap pengguna.");
     }
 
     public static String text(String title, String fallback) {
