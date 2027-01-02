@@ -204,6 +204,8 @@ public final class UpdatePage extends Activity {
             }
         }
         frame.addView(root, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        I18n.init(this);
+        I18nHelp.translateTree(root);
         root.setOnApplyWindowInsetsListener((v, in) -> {
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             int g = PUi.dp(this, 20);
