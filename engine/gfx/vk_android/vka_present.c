@@ -590,8 +590,10 @@ static int sgsr_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
 
 
  
-// ---------- FXAA: single-pass luma anti-aliasing into the letterbox ----------
-static int fxaa_wanted(void) { return VKA_HAVE_FXAA && VKA_ENV("DM_VK_PRESENT_FXAA", 0) != 0; }
+// ---------- FXAA: single-pass luma anti-aliasing into the letterbox (vka_present_fxaa.h, fxaa/fxaa_present.frag) ----------
+// DM_VK_PRESENT_FXAA=1..3 selects Low, Medium or High; CRT takes precedence.
+static int fxaa_mode(void) { int m = VKA_ENV("DM_VK_PRESENT_FXAA", 0); return m >= 1 && m <= 3 ? m : 0; }
+static int fxaa_wanted(void) { return VKA_HAVE_FXAA && fxaa_mode() != 0; }
 #if VKA_HAVE_FXAA
 static struct { int state; VkFormat fmt; VkPipeline pipe; VkPipelineLayout lay; VkDescriptorSetLayout dsl; VkDescriptorPool pool; VkDescriptorSet set[NFRAME]; VkSampler samp; } g_fxp;
 static int fxaa_ready(VkFormat fmt) {
@@ -619,7 +621,7 @@ static int fxaa_ready(VkFormat fmt) {
     if (g_fxp.pipe) { vka_queue_idle(); rk.vkDestroyPipeline(V.dev, g_fxp.pipe, NULL); g_fxp.pipe = VK_NULL_HANDLE; }
     if (!(g_fxp.pipe = fsr_pipe_lay(vka_fxaa_present_frag, sizeof vka_fxaa_present_frag, fmt, g_fxp.lay, "FXAA"))) { g_fxp.state = -1; VRED("FXAA: no pipeline"); return 0; }
     g_fxp.state = 1; g_fxp.fmt = fmt;
-    VLOG("FXAA present anti-aliasing on (DM_VK_PRESENT_FXAA=1)");
+    VLOG("FXAA present anti-aliasing on (DM_VK_PRESENT_FXAA=1..3)");
     return 1;
 }
 static int fxaa_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, int cx, int cy, int cw, int ch, int dx, int dy, int dw, int dh) {
@@ -634,8 +636,14 @@ static int fxaa_copy(VkCommandBuffer cb, unsigned k, uint32_t idx, vka_img *im, 
     float tw = (float)im->w, th = (float)im->h, uv[4] = {cx / tw, cy / th, cw / tw, ch / th};
     if (vka_present_origin_ll()) { uv[1] = (cy + ch) / th; uv[3] = -uv[3]; }
     uint32_t pc[20]; memcpy(&pc[0], m, sizeof m);
-    float p[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, 0, 0, 0, 0};
-    memcpy(&pc[6], p, sizeof p);
+    static const float fxaa_presets[3][4] = {
+        {4.0f, 1.0f / 12.0f, 0.0625f, 0.166f},
+        {8.0f, 1.0f / 8.0f, 0.0312f, 0.125f},
+        {12.0f, 1.0f / 6.0f, 0.0156f, 0.063f},
+    };
+    const float *fp_ = fxaa_presets[fxaa_mode() - 1];
+    float f[14] = {(float)dw, (float)dh, uv[0], uv[1], uv[2], uv[3], 1.0f / tw, 1.0f / th, tw, th, fp_[0], fp_[1], fp_[2], fp_[3]};
+    memcpy(&pc[6], f, sizeof f);
     onepass_draw(cb, idx, g_fxp.pipe, g_fxp.lay, g_fxp.set[k], pc, sizeof pc, &v);
     return 1;
 }
