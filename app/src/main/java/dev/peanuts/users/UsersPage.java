@@ -57,6 +57,8 @@ public final class UsersPage {
     public static UsersPage fill(Activity a, LinearLayout col, boolean wide, Sink sink) {
         UsersPage p = new UsersPage(a, col, wide, sink);
         p.refresh();
+        dev.peanuts.ui.I18n.init(a);
+        dev.peanuts.ui.I18nHelp.translateTree(col);
         return p;
     }
 
@@ -77,6 +79,8 @@ public final class UsersPage {
         });
         p.tail = tail;
         p.refresh();
+        dev.peanuts.ui.I18n.init(a);
+        dev.peanuts.ui.I18nHelp.translateTree(col);
         // on the window's observer only while col is in it: added there for good, every Settings laid out again left one more (and its page) behind
         android.view.ViewTreeObserver.OnWindowFocusChangeListener focus = has -> { if (has && col.isAttachedToWindow()) p.refresh(); };
         col.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
