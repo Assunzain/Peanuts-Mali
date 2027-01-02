@@ -524,16 +524,17 @@ public final class KitsPage extends Activity {
             if (heads && (k == 0 || l.get(k - 1).mine != i.mine)) {
                 TextView h = PUi.section(this, i.mine ? "My games" : "Games you do not have yet");
                 h.setPadding(PUi.dp(this, 10), PUi.dp(this, k == 0 ? 8 : 16), 0, PUi.dp(this, 4));
+                I18nHelp.translateTree(h);
                 list.addView(h);
             }
             KitRow r = new KitRow(this, i, false, this::load);
             r.setTag(i.titleId);
             if (offline) r.offline(true);
             if (removing) r.removing(true);
+            I18nHelp.translateTree(r);
             list.addView(r, PUi.fill());
             if (i.titleId.equals(focus)) { View v = r.getChildAt(part); (v != null && v.isFocusable() && v.getVisibility() == View.VISIBLE ? v : r.getChildAt(0)).requestFocus(); }
         }
-        I18nHelp.translateTree(list);
         if (to < l.size()) list.post(() -> add(l, to, AT_ONCE, build, focus, part));
     }
 
