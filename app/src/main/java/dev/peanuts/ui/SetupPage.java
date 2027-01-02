@@ -136,7 +136,9 @@ final class SetupPage {
         android.content.res.Configuration cf = a.getResources().getConfiguration();
         boolean wide = cf.screenWidthDp >= WIDE_DP && cf.screenWidthDp > cf.screenHeightDp;   // side by side on a landscape screen; a tablet held upright stacks, as a phone
         String screenNow = cf.screenWidthDp + "x" + cf.screenHeightDp;
+        I18n.init(a);
         if (root == null || !screenNow.equals(builtFor)) build(a, cf, wide, screenNow);
+        I18nHelp.translateTree(root);
         boolean back = root.getParent() != box;
         if (back) {   // Home built its box again (upstream's refresh empties it): the same page back in it
             if (root.getParent() instanceof ViewGroup) ((ViewGroup) root.getParent()).removeView(root);
