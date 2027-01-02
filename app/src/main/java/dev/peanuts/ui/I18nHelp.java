@@ -335,6 +335,71 @@ public final class I18nHelp {
         NOTES.put("Game, pack and save folders", "Folder game, pack, dan save"); NOTES.put("Add to home screen", "Tambah ke layar utama");
         NOTES.put("A shortcut that starts this game", "Pintasan untuk langsung membuka game ini"); NOTES.put("Remove from list", "Hapus dari daftar");
         NOTES.put("DRIVER", "DRIVER"); NOTES.put("PICTURE", "GAMBAR"); NOTES.put("SPEED", "KECEPATAN");
+        // Settings › Bantuan (2592988.jpg)
+        NOTES.put("Can this phone run your games?", "Apakah HP ini bisa menjalankan game kamu?");
+        NOTES.put("Needs no game", "Tidak memerlukan game");
+        NOTES.put("Building, playing, updating and what to try when something fails (opens the browser)", "Cara build, bermain, update, dan solusi jika ada masalah (membuka browser)");
+        NOTES.put("The newest log", "Log terbaru");
+        // Settings › Aplikasi (2592987.jpg)
+        NOTES.put("What builds your games, up to date", "Alat build game, sudah terbaru");
+        NOTES.put("Pages for your games beside them, or in the in-game menu", "Halaman pendamping game di samping layar atau di menu in-game");
+        NOTES.put("System: follows Android's touch feedback setting. Tap to turn the app's own haptics off.", "Sistem: mengikuti pengaturan getar sentuh Android. Ketuk untuk mematikan haptics aplikasi.");
+        NOTES.put("Reduced: fades and progress only. Tap to follow the system's animation setting again.", "Dikurangi: hanya animasi pudar & progres. Ketuk untuk mengikuti pengaturan animasi sistem.");
+        NOTES.put("Off. Tap for soft sounds on each step, choice and Play, here and in the in-game menus.", "Mati. Ketuk untuk mengaktifkan suara klik lembut di aplikasi dan menu in-game.");
+        NOTES.put("Short messages over the game and in the app, like when the second screen hides or comes back.", "Pesan singkat di atas game dan aplikasi, misalnya saat layar kedua disembunyikan atau muncul kembali.");
+        NOTES.put("Top center", "Atas tengah"); NOTES.put("3 seconds", "3 detik"); NOTES.put("Up to four", "Hingga empat");
+        NOTES.put("The menus' soft open sound when a pop-up comes, while Sounds is on.", "Suara lembut saat pop-up muncul (hanya jika Suara aktif).");
+        NOTES.put("Cheats and mods in the quick menu", "Tab Cheats dan Mods di menu cepat");
+        NOTES.put("Also offer a new version on its first day, before it is a full release", "Tawarkan juga versi baru sejak hari pertama (sebelum rilis penuh)");
+        NOTES.put("Off, nothing is downloaded", "Mati, tidak ada yang diunduh");
+        NOTES.put("On. A calm start and no notices over the game. Pick each part below.", "Nyala. Awal yang bersih tanpa notifikasi teknis di atas game. Atur bagiannya di bawah.");
+        NOTES.put("The game's cover and a peanut instead of log lines, until the game shows.", "Cover game dan ikon kacang sebagai pengganti baris log sampai game tampil.");
+        NOTES.put("No notice while the game makes graphics in the background. On a first run parts of the picture may be missing for a moment.", "Tanpa notifikasi saat grafis disiapkan di latar belakang. Pada pembukaan pertama sebagian gambar bisa tampil terlambat sesaat.");
+        NOTES.put("No notice when the graphics driver left out parts of the picture.", "Tanpa notifikasi saat GPU driver melewatkan sebagian gambar.");
+        NOTES.put("Off: starting a game pauses music or a video.", "Mati: membuka game akan menjeda musik atau video lain.");
+        // Settings › Pengguna (2592985.jpg)
+        NOTES.put("Rename", "Ubah nama"); NOTES.put("Up to 8, each with saves of their own", "Maksimal 8 pengguna, masing-masing punya save sendiri");
+        NOTES.put("Who's playing?", "Siapa yang bermain?"); NOTES.put("Asks when there are two or more users", "Tanyakan saat ada dua pengguna atau lebih");
+        NOTES.put("No Miis yet, shared by every user", "Belum ada Mii (dipakai bersama semua pengguna)");
+        NOTES.put("Games find your amiibo on Peanuts' stand, from their next start. Off: they find none, as before.", "Game mendeteksi amiibo virtual dari pembukaan berikutnya. Mati: tidak mendeteksi amiibo.");
+        NOTES.put("Turning this on downloads each amiibo's picture from AmiiboAPI on GitHub (raw.githubusercontent.com) when a page shows it. Off: Peanuts' own card, nothing downloaded.", "Jika aktif, mengunduh gambar amiibo dari AmiiboAPI di GitHub saat ditampilkan. Mati: memakai kartu bawaan tanpa mengunduh.");
+        // Settings › Layar (2592984.jpg)
+        NOTES.put("No TV", "Tidak ada TV"); NOTES.put("Phone", "HP");
+        NOTES.put("The game has the whole screen. Companion in the in-game menu opens its companion over it.", "Game memenuhi seluruh layar. Menu Companion di dalam game membukanya di atas layar.");
+        NOTES.put("Choose a screen to go to its settings.", "Pilih layar untuk membuka pengaturannya.");
+        NOTES.put("Off: the game keeps the whole screen; Companion in the in-game menu opens the companion over it.", "Mati: game memakai seluruh layar; Companion dibuka lewat menu in-game.");
+        NOTES.put("Off: the companion stays on this device.", "Mati: companion tetap tampil di perangkat ini.");
+        NOTES.put("System: a TV or monitor shows what Android sends it. Tap to start games on the TV instead.", "Sistem: TV/monitor menampilkan output bawaan Android. Ketuk untuk menjalankan game langsung di TV.");
+        NOTES.put("Landscape: the game window stays horizontal on a phone", "Lanskap: jendela game tetap mendatar di HP");
+        NOTES.put("Where the game sits on this screen", "Atur posisi tampilan game di layar ini");
+        NOTES.put("While Home shows a game being prepared", "Saat Home menampilkan proses prepare game");
+        NOTES.put("Bottom screen, Games without a companion, Swap screens and Match main screen brightness are for a second screen built into the device. This phone has none.", "Layar bawah, Game tanpa companion, Tukar layar, dan Samakan kecerahan hanya untuk perangkat layar ganda. HP ini tidak memilikinya.");
+        // Settings › Kontrol (2592982.jpg)
+        NOTES.put("No controller connected. Buttons, set-up, sticks and rumble for each one", "Belum ada controller terhubung. Atur tombol, stick, dan rumble untuk tiap controller");
+        NOTES.put("Layout, when it shows, size, opacity and vibration", "Tata letak, waktu tampil, ukuran, transparansi, dan getaran");
+        NOTES.put("Home, or hold − and + (half a second). By touch: swipe in from the left edge, or the right edge for the quick menu, or Back", "Home, atau tahan − dan + (0,5 detik). Lewat sentuh: geser dari tepi kiri untuk menu game, tepi kanan untuk menu cepat, atau Back");
+        NOTES.put("Not set: hold Home (on the AYN Thor: Back) for the quick menu", "Belum diatur: tahan Home (AYN Thor: Back) untuk membuka menu cepat");
+        // Settings › Grafis (2592979.jpg)
+        NOTES.put("System", "Sistem"); NOTES.put("Toast when an optimal SoC profile is applied", "Tampilkan toast saat profil SoC optimal diterapkan");
+        NOTES.put("1x (the game's own)", "1x (bawaan game)");
+        NOTES.put("The same look on a game's companion screen", "Tampilan yang sama di layar companion game");
+        NOTES.put("Keeps the busiest threads off the small cores", "Menjauhkan thread terberat dari core kecil");
+        NOTES.put("For all games. A game can have its own choice in the in-game menu", "Untuk semua game. Tiap game bisa mengatur sendiri di menu in-game");
+        NOTES.put("Full", "Lengkap");
+        // Settings › Library (2592977.jpg)
+        NOTES.put("Games, updates and DLC, builds, saves, frontend pictures, or frontend. As many as you like.", "Game, update & DLC, build, save, gambar frontend, atau frontend. Bebas menambah sebanyak yang kamu mau.");
+        NOTES.put("Game, pack and save folders", "Folder game, pack, dan save");
+        NOTES.put("Reads the folders again", "Memindai ulang semua folder");
+        NOTES.put("A new build starts only while the phone charges", "Build baru hanya dimulai saat HP sedang diisi daya");
+        NOTES.put("Builds start from 23:00 to 7:00", "Build dimulai pukul 23:00 hingga 07:00");
+        NOTES.put("No PC has connected yet", "Belum ada PC yang terhubung");
+        NOTES.put("On: no .nup copy for NSP and XCI", "Nyala: tidak membuat salinan .nup untuk NSP dan XCI");
+        NOTES.put("Delete original dumps of games already built", "Hapus file dump asli dari game yang sudah di-build");
+        NOTES.put("Remove leftovers and old files; never saves", "Hapus file sisa dan file lama; tidak pernah menghapus save");
+        // Common pop-up Sheet buttons
+        NOTES.put("OK", "OK"); NOTES.put("Save", "Simpan"); NOTES.put("Apply", "Terapkan");
+        NOTES.put("Delete", "Hapus"); NOTES.put("Reset", "Reset"); NOTES.put("Clear", "Bersihkan");
+        NOTES.put("Yes", "Ya"); NOTES.put("No", "Tidak");
     }
 
     public static String text(String title, String fallback) {
@@ -387,7 +452,19 @@ public final class I18nHelp {
         }
     }
 
-    private static String dynamic(String s) {
+    public static CharSequence[] translateArray(CharSequence[] items) {
+        if (!I18n.isId() || items == null) return items;
+        CharSequence[] out = new CharSequence[items.length];
+        for (int i = 0; i < items.length; i++) out[i] = note(items[i]);
+        return out;
+    }
+
+    private static String dynamic(String s) {        if (s.startsWith("What is new in ")) return "Yang baru di " + s.substring(15);
+        if (s.startsWith("Default  |  /")) return "Default  |  /" + s.substring(13);
+        if (s.startsWith("Active · ")) return "Aktif · " + s.substring(9);
+        if (s.matches("\\d+ saves")) return s.replace(" saves", " save");
+        if (s.matches("\\d+ h across \\d+ games")) return s.replace(" h across ", " jam di ").replace(" games", " game");
+
         if (s.startsWith("To /")) return "Ke " + s.substring(3);
         if (s.startsWith("The save: /")) return "Lokasi save: " + s.substring(10);
         if (s.startsWith("As in Settings: ")) return "Ikuti Pengaturan: " + s.substring(16);
