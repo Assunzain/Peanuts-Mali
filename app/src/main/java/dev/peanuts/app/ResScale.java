@@ -56,18 +56,18 @@ final class ResScale {
         String id = g.titleId;
         int minIdx = MK11_ID.equals(id) ? index(ONE) : 0;
         int count = NAMES.length - minIdx;
-        Ui.Setting s = new Ui.Setting(a, "🔍", "Resolution scale", v -> {
+        Ui.Setting s = new Ui.Setting(a, "🔍", dev.peanuts.ui.I18n.s("Resolution scale"), v -> {
             String[] labels = new String[count + 1];
-            labels[0] = "Default (Settings: " + SHORT[index(clamp(id, global(a)))] + ")";
+            labels[0] = dev.peanuts.ui.I18n.s("Default") + " (" + dev.peanuts.ui.I18n.s("Settings") + ": " + SHORT[index(clamp(id, global(a)))] + ")";
             System.arraycopy(NAMES, minIdx, labels, 1, count);
             int cur = own(a, id) ? Math.max(0, index(quarters(a, id)) - minIdx) + 1 : 0;
-            new dev.peanuts.ui.Sheet(a).setTitle("Resolution scale \u00b7 " + g.name).setSingleChoiceItems(labels, cur, (x, w) -> {
+            new dev.peanuts.ui.Sheet(a).setTitle(dev.peanuts.ui.I18n.s("Resolution scale") \u00b7 " + g.name).setSingleChoiceItems(labels, cur, (x, w) -> {
                 set(a, id, w == 0 ? null : QUARTERS[minIdx + w - 1]);
                 x.dismiss();
                 done.run();
-            }).setNegativeButton("Cancel", null).show();
+            }).setNegativeButton(dev.peanuts.ui.I18n.s("Cancel"), null).show();
         }).value(SHORT[index(quarters(a, id))] + (own(a, id) ? "" : " (default)")).chevron(a);
-        return s.note(MK11_ID.equals(id) ? "Minimum 1x for Mortal Kombat 11 to avoid jagged edges. Above 1x is sharper and heavier. From the next start." : NOTE);
+        return s.note(dev.peanuts.ui.I18n.s(MK11_ID.equals(id) ? "Minimum 1x for Mortal Kombat 11 to avoid jagged edges. Above 1x is sharper and heavier. From the next start." : NOTE));
     }
 
     /** Settings › Performance and picture */

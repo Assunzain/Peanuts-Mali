@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="not_supported_yet">Belum Didukung</string>
+    <!-- Cheats (Bahasa Indonesia, istilah teknis tetap English) -->
+    <string name="cheats_title">Cheats</string>
+    <string name="cheats_caution">Nilai dari cheat akan ikut tersimpan saat game menyimpan progress.</string>
+    <string name="cheats_off">Tanpa cheats</string>
+    <string name="cheats_files_title">File cheat</string>
+    <string name="cheats_files_note">File bawaan game dan file format Atmosphère yang kamu impor untuk build game ini</string>
+    <string name="cheats_shipped">%1$s (bawaan aplikasi)</string>
+    <string name="cheats_shipped_missing">File bawaan game: lakukan Prepare ulang untuk menambahkannya ke pack game ini</string>
+    <string name="cheats_import_file">Impor file cheat…</string>
+    <string name="cheats_export">Ekspor cheats…</string>
+    <string name="cheats_import_zip">Impor cheats…</string>
+    <string name="cheats_remove">Hapus</string>
+    <string name="cheats_imported">%1$s berhasil diimpor. Daftar cheat akan tampil di panel in-game pada pembukaan berikutnya.</string>
+    <string name="cheats_refused">Gagal diimpor: %1$s</string>
+    <string name="cheats_zip_done">%1$d file cheat dan pengaturannya berhasil diimpor.</string>
+    <string name="cheats_exported">Cheats berhasil diekspor.</string>
+</resources>

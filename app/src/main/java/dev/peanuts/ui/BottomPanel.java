@@ -268,7 +268,8 @@ public final class BottomPanel extends Presentation {
         FrameLayout bar = new FrameLayout(c);
         int pad = PUi.dp(c, wide ? 24 : 16);
         bar.setPadding(pad, 0, pad, PUi.dp(c, 12));
-        Button b = PUi.button(c, "Settings", PUi.Kind.QUIET, v -> { Haptics.play(v, Haptics.Word.TICK); BottomScreen.settings(); });
+        I18n.init(c);
+        Button b = PUi.button(c, I18n.s("Settings"), PUi.Kind.QUIET, v -> { Haptics.play(v, Haptics.Word.TICK); BottomScreen.settings(); });
         settingsBtn = b;
         b.setCompoundDrawablePadding(PUi.dp(c, 10));
         LinearLayout row = PUi.row(c);
