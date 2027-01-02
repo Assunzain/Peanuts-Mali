@@ -105,9 +105,9 @@ jobs:
             -PnxPackStage="$RUNNER_TEMP/pack-work/stage" \
             apk
           shopt -s nullglob
-          APK_FILES=(out/peanuts-native-*.apk)
+          APK_FILES=(out/nxnative-android-peanuts.apk)
           if [ "${#APK_FILES[@]}" -ne 1 ]; then
-            echo "::error::Expected exactly one test APK in app/out; found ${#APK_FILES[@]}"
+            echo "::error::Expected the Gradle Peanuts APK at app/out/nxnative-android-peanuts.apk; found ${#APK_FILES[@]}"
             find build/outputs/apk out -maxdepth 3 -type f -name '*.apk' -print 2>/dev/null || true
             exit 1
           fi
