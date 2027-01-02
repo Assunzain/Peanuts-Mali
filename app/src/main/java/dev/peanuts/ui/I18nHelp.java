@@ -291,6 +291,50 @@ public final class I18nHelp {
         NOTES.put("Remove user", "Hapus pengguna");
         NOTES.put("No saves yet. Each game keeps a save for every user.",
                 "Belum ada save. Tiap game menyimpan save terpisah untuk setiap pengguna.");
+        // GamePage: Graphics (2592940.jpg)
+        NOTES.put("Handheld", "Handheld");
+        NOTES.put("The picture size the game draws at, as on a Switch. Handheld also turns on the game's touch screen. From the next start; while the game runs, its in-game panel changes it at once.", "Ukuran gambar yang dirender game seperti di konsol Switch. Mode Handheld juga mengaktifkan layar sentuh game. Berlaku saat mulai ulang; bisa diubah langsung lewat panel in-game.");
+        NOTES.put("Stretch to screen", "Regangkan ke layar");
+        NOTES.put("The in-game panel changes the upscaler and the window while the game runs; the rest applies at the next start.", "Panel in-game mengubah upscaler dan jendela saat game berjalan; pengaturan lainnya berlaku saat mulai ulang.");
+        NOTES.put("Game owned", "Bawaan game");
+        NOTES.put("The in-game panel changes the frame rate cap, Hold 60 fps, Full game speed and frame generation while the game runs.", "Panel in-game mengubah batas FPS, Tahan 60 fps, Kecepatan penuh, dan frame generation saat game berjalan.");
+        NOTES.put("Off", "Mati"); NOTES.put("On", "Nyala"); NOTES.put("MORE", "LAINNYA");
+        // GamePage: Mods & Cheats (2592942.jpg)
+        NOTES.put("Show in the game", "Tampilkan di dalam game");
+        NOTES.put("The Cheats and Mods tabs in the quick menu", "Tab Cheats dan Mods di menu cepat");
+        NOTES.put("No cheats yet", "Belum ada cheats"); NOTES.put("+ Add", "+ Tambah");
+        NOTES.put("A cheat switches at once in a running game and is kept for the next start. Cheated values are stored when the game saves.", "Cheat langsung aktif saat game berjalan dan tetap tersimpan. Nilai cheat akan ikut tersimpan saat game melakukan save.");
+        // GamePage: Saves (2592943.jpg)
+        NOTES.put("Back up saves", "Cadangkan save"); NOTES.put("Restore saves", "Pulihkan save");
+        NOTES.put("From a backup; the current save is backed up first", "Dari cadangan; save saat ini dicadangkan terlebih dahulu");
+        NOTES.put("Import save", "Impor save"); NOTES.put("A .zip or a save folder", "File .zip atau folder save");
+        NOTES.put("Delete save data", "Hapus data save"); NOTES.put("Backed up first; the game starts from the beginning", "Dicadangkan dulu; game akan dimulai dari awal");
+        // GamePage: Game options (2592944.jpg)
+        NOTES.put("Cover", "Cover"); NOTES.put("From the game", "Dari game"); NOTES.put("Banner", "Banner"); NOTES.put("None", "Tidak ada");
+        NOTES.put("PICTURES", "GAMBAR");
+        NOTES.put("Pictures from this device. They stay in the app and only change how the game is shown. Settings › Library › Add folder › Frontend pictures takes them from ES-DE or Cocoon.", "Gambar dari perangkat ini. Tersimpan di aplikasi dan hanya mengubah tampilan game. Pengaturan › Library › Tambah folder › Gambar frontend mengambilnya dari ES-DE atau Cocoon.");
+        NOTES.put("No amiibo: the game finds none, as before", "Tanpa amiibo: game tidak mendeteksi amiibo");
+        NOTES.put("These apply at the next start.", "Perubahan berlaku saat game mulai ulang.");
+        // GamePage: Controls (2592945.jpg)
+        NOTES.put("The controller, or the phone without one", "Getaran pada controller, atau HP jika tanpa controller");
+        NOTES.put("As for all games", "Ikuti pengaturan semua game");
+        // GamePage: Companion (2592946.jpg)
+        NOTES.put("Up to date", "Sudah terbaru"); NOTES.put("Show the companion", "Tampilkan companion");
+        NOTES.put("On the second screen, a TV or beside the game", "Di layar kedua, TV, atau di samping game");
+        // GamePage: Build (2592947.jpg)
+        NOTES.put("An add-on found", "Add-on ditemukan"); NOTES.put("Build with it", "Build sekalian"); NOTES.put("Not now", "Nanti saja"); NOTES.put("Rebuild", "Rebuild");
+        NOTES.put("Built with this app version.", "Sudah di-build dengan versi aplikasi ini.");
+        NOTES.put("Makes again what no longer fits this app version, and updates the dual-screen companion. It keeps the game's .nup and is quick when little changed.", "Membuat ulang bagian yang tidak cocok dengan versi aplikasi ini dan memperbarui companion layar ganda. File .nup tetap disimpan dan prosesnya cepat jika hanya sedikit perubahan.");
+        NOTES.put("GAME FILES", "FILE GAME"); NOTES.put("Made from your game files before", "Dibuat dari file game sebelumnya");
+        NOTES.put("The newest found", "Versi terbaru ditemukan"); NOTES.put("Choose another", "Pilih lain"); NOTES.put("Choose", "Pilih");
+        NOTES.put("KIT AND COMPANION", "KIT DAN COMPANION"); NOTES.put("Build kit", "Build kit");
+        // GamePage: Files (2592948.jpg)
+        NOTES.put("No DLC", "Tanpa DLC"); NOTES.put("PACK", "PACK"); NOTES.put("Export pack…", "Ekspor pack…");
+        NOTES.put("One .zip, into a folder you pick", "Satu file .zip ke folder pilihanmu"); NOTES.put("Import pack…", "Impor pack…");
+        NOTES.put("A .zip or a pack folder", "File .zip atau folder pack"); NOTES.put("ON THIS DEVICE", "DI PERANGKAT INI");
+        NOTES.put("Game, pack and save folders", "Folder game, pack, dan save"); NOTES.put("Add to home screen", "Tambah ke layar utama");
+        NOTES.put("A shortcut that starts this game", "Pintasan untuk langsung membuka game ini"); NOTES.put("Remove from list", "Hapus dari daftar");
+        NOTES.put("DRIVER", "DRIVER"); NOTES.put("PICTURE", "GAMBAR"); NOTES.put("SPEED", "KECEPATAN");
     }
 
     public static String text(String title, String fallback) {
@@ -334,11 +378,25 @@ public final class I18nHelp {
                     String s = I18n.s(orig);
                     if (!s.equals(orig)) tr = s;
                 }
+                if (tr == null) tr = dynamic(orig);
                 if (tr != null && !tr.equals(orig)) tv.setText(tr);
             }
         } else if (root instanceof ViewGroup) {
             ViewGroup g = (ViewGroup) root;
             for (int i = 0; i < g.getChildCount(); i++) translateTree(g.getChildAt(i));
         }
+    }
+
+    private static String dynamic(String s) {
+        if (s.startsWith("To /")) return "Ke " + s.substring(3);
+        if (s.startsWith("The save: /")) return "Lokasi save: " + s.substring(10);
+        if (s.startsWith("As in Settings: ")) return "Ikuti Pengaturan: " + s.substring(16);
+        if (s.startsWith("Phone's language · ")) return "Bahasa HP · " + s.substring(19).replace("not a console language, so ", "bukan bahasa konsol, memakai ");
+        if (s.startsWith("Version ")) return "Versi " + s.substring(8);
+        if (s.startsWith("Add a zip, a text file or a folder with cheats for ")) return "Tambahkan .zip, file .txt, atau folder berisi cheats untuk " + s.substring(51).replace("Peanuts never downloads any.", "Peanuts tidak mengunduhnya otomatis.");
+        if (s.startsWith("It is beside the game file of ")) return "Ditemukan di samping file game " + s.substring(30).replace(", which does not hold it yet. Build takes it in with Import again. What did not change since the last build is kept from before, so it is much quicker than a first build. Your saves stay.", " yang belum memasukkannya. Proses build akan menggabungkannya kembali tanpa menghapus data yang tidak berubah atau save kamu.");
+        if (s.startsWith("Played on ") && s.contains(", version ")) return "Diuji di " + s.substring(10).replace(", version ", ", versi ");
+        if (s.contains("a build this app supports, a whole game (packed from an update dump)")) return s.replace("version ", "versi ").replace(", a build this app supports, a whole game (packed from an update dump)", ", build didukung aplikasi (game utuh dari dump update)");
+        return null;
     }
 }
