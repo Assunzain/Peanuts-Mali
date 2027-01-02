@@ -400,6 +400,70 @@ public final class I18nHelp {
         NOTES.put("OK", "OK"); NOTES.put("Save", "Simpan"); NOTES.put("Apply", "Terapkan");
         NOTES.put("Delete", "Hapus"); NOTES.put("Reset", "Reset"); NOTES.put("Clear", "Bersihkan");
         NOTES.put("Yes", "Ya"); NOTES.put("No", "Tidak");
+
+        // Settings › Developer (2593003.jpg)
+        NOTES.put("Search every switch; each starts at Auto", "Cari semua switch lanjutan; semua dimulai pada Auto");
+        NOTES.put("Hidden: a game with Resolution choices shows just those",
+                "Disembunyikan: game yang punya pilihan Resolusi hanya menampilkan pilihan itu");
+        NOTES.put("Lets adb commands add games, start Prepare and install GPU drivers. Off: only you, in the app",
+                "Mengizinkan perintah adb menambah game, memulai Prepare, dan memasang GPU driver. Mati: hanya kamu di aplikasi");
+        NOTES.put("Off: no messages for testers, and the in-game menu in plain words. The log keeps them. Tap to show them.",
+                "Mati: tanpa pesan teknis tester dan menu in-game memakai bahasa sederhana. Log tetap mencatatnya. Ketuk untuk menampilkan.");
+
+        // TouchPage: On-screen controller (2592999.jpg)
+        NOTES.put("For all games", "Untuk semua game");
+        NOTES.put("Tap the preview to edit and try the controls full screen.",
+                "Ketuk pratinjau untuk mengedit dan mencoba kontrol layar penuh.");
+        NOTES.put("LAYOUT", "TATA LETAK");
+        NOTES.put("Edit layout", "Edit tata letak");
+        NOTES.put("For all games. A game's own layout is edited on its game page or in the game.",
+                "Untuk semua game. Tata letak khusus game diedit di halaman game atau saat bermain.");
+        NOTES.put("Games with their own layout", "Game dengan tata letak sendiri");
+        NOTES.put("Buttons shown", "Tombol yang ditampilkan");
+        NOTES.put("Snap to grid", "Paskan ke grid");
+        NOTES.put("A moved control lands on the grid", "Kontrol yang digeser menempel rapi ke garis grid");
+        NOTES.put("Grid size", "Ukuran grid");
+        NOTES.put("Editor background", "Latar editor");
+        NOTES.put("The last game played", "Game terakhir dimainkan");
+        NOTES.put("SHARE", "BAGIKAN");
+        NOTES.put("Export layout", "Ekspor tata letak");
+        NOTES.put("Import layout", "Impor tata letak");
+        NOTES.put("SHOW", "TAMPILKAN");
+        NOTES.put("Show", "Tampilkan");
+        NOTES.put("Auto: hides when you use a controller, back when it disconnects",
+                "Auto: sembunyi saat memakai controller, muncul kembali saat terputus");
+        NOTES.put("Hide after no touch", "Sembunyikan jika tidak disentuh");
+        NOTES.put("Show / hide button", "Tombol tampil / sembunyi");
+        NOTES.put("The small button at the top centre that hides the controls",
+                "Tombol kecil di tengah atas untuk menyembunyikan kontrol");
+        NOTES.put("LOOK", "TAMPILAN");
+        NOTES.put("Size", "Ukuran");
+        NOTES.put("Opacity", "Transparansi");
+        NOTES.put("Fit to screen", "Paskan ke layar");
+        NOTES.put("Shrinks the controls on a short screen", "Mengecilkan kontrol di layar yang pendek");
+        NOTES.put("Spacing and offset", "Jarak dan posisi");
+        NOTES.put("Landscape and portrait", "Lanskap dan potret");
+        NOTES.put("Colors", "Warna");
+        NOTES.put("Skin", "Skin");
+        NOTES.put("FEEL", "INTERAKSI");
+        NOTES.put("Vibrate on press", "Getar saat ditekan");
+        NOTES.put("Vibration", "Jenis getaran");
+        NOTES.put("The phone's key tap (default)", "Getar tombol standar HP (default)");
+        NOTES.put("Vibration strength", "Kekuatan getaran");
+        NOTES.put("Touch beside the buttons", "Sentuh area di luar tombol");
+        NOTES.put("Goes to the game's touch screen", "Diteruskan ke layar sentuh game");
+        NOTES.put("Left stick", "Stick kiri");
+        NOTES.put("Right stick", "Stick kanan");
+        NOTES.put("Fixed: where it is drawn", "Tetap: mengikuti posisi yang digambar");
+        NOTES.put("Invert right stick up / down", "Balik arah atas / bawah stick kanan");
+        NOTES.put("Up looks down in games", "Geser atas untuk melihat ke bawah");
+        NOTES.put("Invert right stick left / right", "Balik arah kiri / kanan stick kanan");
+        NOTES.put("Left looks right in games", "Geser kiri untuk melihat ke kanan");
+        NOTES.put("Swipe sensitivity", "Sensitivitas geser");
+        NOTES.put("RESET", "RESET");
+        NOTES.put("Reset the controls", "Reset kontrol");
+        NOTES.put("Size, Opacity, Fit, Vibrate and Spacing back to the defaults; the layout stays",
+                "Mengembalikan Ukuran, Transparansi, Fit, Getar, dan Jarak ke default; tata letak tetap aman");
     }
 
     public static String text(String title, String fallback) {
@@ -465,6 +529,16 @@ public final class I18nHelp {
         if (s.matches("\\d+ saves")) return s.replace(" saves", " save");
         if (s.matches("\\d+ h across \\d+ games")) return s.replace(" h across ", " jam di ").replace(" games", " game");
 
+        if (s.matches("\\d+ game(s)?")) return s.replace(" games", " game");
+        if (s.contains(" of ") && s.contains("Home and Capture are off")) {
+            return s.replace(" of ", " dari ").replace(". Home and Capture are off", ". Home dan Capture dimatikan");
+        }
+        if (s.startsWith("The layouts for all games and each game")) {
+            return "Tata letak semua game & tiap game, warna, pengaturan, dan skin sebagai file .pnc";
+        }
+        if (s.startsWith("A .pnc file, an ARMSX2 profile")) {
+            return "File .pnc, profil/skin ARMSX2, overlay atau skin RetroArch (.zip)";
+        }
         if (s.startsWith("To /")) return "Ke " + s.substring(3);
         if (s.startsWith("The save: /")) return "Lokasi save: " + s.substring(10);
         if (s.startsWith("As in Settings: ")) return "Ikuti Pengaturan: " + s.substring(16);
