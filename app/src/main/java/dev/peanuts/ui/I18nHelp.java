@@ -464,6 +464,23 @@ public final class I18nHelp {
         NOTES.put("Reset the controls", "Reset kontrol");
         NOTES.put("Size, Opacity, Fit, Vibrate and Spacing back to the defaults; the layout stays",
                 "Mengembalikan Ukuran, Transparansi, Fit, Getar, dan Jarak ke default; tata letak tetap aman");
+
+        // Home / Library (2593015.jpg) & GamePage Hub (2593014.jpg)
+        NOTES.put("Play", "Main");
+        NOTES.put("Find", "Cari");
+        NOTES.put("Sort", "Urut");
+        NOTES.put("View", "Tampilan");
+        NOTES.put("Build all", "Build semua");
+        NOTES.put("Add cheats or mods from this device", "Tambah cheats atau mods dari perangkat ini");
+        NOTES.put("Back up, restore and import", "Cadangkan, pulihkan, dan impor");
+        NOTES.put("Phone's language", "Bahasa ponsel");
+        NOTES.put("Rumble on, buttons as in Settings", "Getar aktif, tombol sesuai Pengaturan");
+        NOTES.put("Rumble off, buttons as in Settings", "Getar mati, tombol sesuai Pengaturan");
+        NOTES.put("No companion for this game yet", "Belum ada companion untuk game ini");
+        NOTES.put("Built", "Sudah di-build");
+        NOTES.put("Pack, folders and shortcut", "Paket, folder, dan pintasan");
+        NOTES.put("Share log, title ID and folders", "Bagikan log, title ID, dan folder");
+        NOTES.put("For testing. Every switch at Auto", "Untuk pengujian. Semua opsi di Auto");
     }
 
     public static String text(String title, String fallback) {
@@ -548,6 +565,15 @@ public final class I18nHelp {
         if (s.startsWith("It is beside the game file of ")) return "Ditemukan di samping file game " + s.substring(30).replace(", which does not hold it yet. Build takes it in with Import again. What did not change since the last build is kept from before, so it is much quicker than a first build. Your saves stay.", " yang belum memasukkannya. Proses build akan menggabungkannya kembali tanpa menghapus data yang tidak berubah atau save kamu.");
         if (s.startsWith("Played on ") && s.contains(", version ")) return "Diuji di " + s.substring(10).replace(", version ", ", versi ");
         if (s.contains("a build this app supports, a whole game (packed from an update dump)")) return s.replace("version ", "versi ").replace(", a build this app supports, a whole game (packed from an update dump)", ", build didukung aplikasi (game utuh dari dump update)");
+        if (s.endsWith(" played")) {
+            return s.replace(" h ", " j ").replace(" min", " mnt").replace(" played", " dimainkan");
+        }
+        if (s.contains("last ") && (s.contains(" min") || s.contains(" h"))) {
+            return s.replace(" h ", " j ").replace(" min", " mnt").replace("last ", "terakhir ");
+        }
+        if (s.startsWith("last ")) return "terakhir " + s.substring(5);
+        if (s.matches("\\d+ min")) return s.replace(" min", " mnt");
+        if (s.endsWith(", Game owned")) return s.substring(0, s.length() - 12) + ", Bawaan game";
         return null;
     }
 }
