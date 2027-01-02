@@ -1,6 +1,7 @@
 package dev.peanuts.app;
 
 import android.content.Context;
+import dev.peanuts.ui.I18n;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
