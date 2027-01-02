@@ -115,6 +115,7 @@ public final class UsersPage {
         }
         if (focus != null) { View f = focus; f.post(f::requestFocus); }
         sink.show("users:" + focused, this::view);
+        dev.peanuts.ui.I18nHelp.translateTree(col);
     }
 
     private UsersPort.User find(String uid) { for (UsersPort.User u : users) if (u.uid.equals(uid)) return u; return null; }
@@ -198,7 +199,7 @@ public final class UsersPage {
         if (!uid.equals(focused)) {
             focused = uid;
             for (Map.Entry<String, View> e : cards.entrySet()) e.getValue().setBackground(cardBg(a, e.getKey().equals(uid)));
-            if (boxHolder != null) { boxHolder.removeAllViews(); boxHolder.addView(box(find(uid))); }
+            if (boxHolder != null) { boxHolder.removeAllViews(); boxHolder.addView(box(find(uid))); dev.peanuts.ui.I18nHelp.translateTree(boxHolder); }
         }
         sink.show("users:" + uid, this::view);
     }
