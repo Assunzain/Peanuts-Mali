@@ -225,7 +225,8 @@ final class GameSettings {
                 picture.add(new Ui.Setting(a, "✨", "FSR sharpness", v -> sharpness(a, g, again)).value(dflt(GameUpscaler.ownSharp(a, id), GameUpscaler.sharpName(a, id))).chevron(a).sub());
         }
         picture.add(new Ui.Setting(a, "📺", "Display", v -> display(a, g, again)).value(displayLabel(a, g)).chevron(a));   // displayLabel (Fill; the opened card's, #701 review)
-        picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));   // CrtFilter
+        picture.add(new Ui.Setting(a, "📼", "CRT filter", v -> crt(a, g, again)).value(CrtFilter.label(CrtFilter.mode(a, id))).chevron(a));
+        picture.add(new Ui.Setting(a, "✨", "FXAA anti-aliasing", v -> fxaa(a, g, again)).value(FxaaFilter.label(FxaaFilter.mode(a, id))).chevron(a));   // CrtFilter
         if (!aspects(prof).isEmpty())   // a profile with a native aspect mod (game.tsv variant rows labelled w:h)
             picture.add(new Ui.Setting(a, "🔳", "Aspect ratio", v -> aspect(a, g, again)).value(aspectLabel(a, id)).chevron(a));
 
@@ -957,6 +958,13 @@ final class GameSettings {
     private static void crt(MainActivity a, Game g, Runnable done) {   // the CRT filter (CrtFilter, DM_VK_CRT); the in-game panel changes it live
         choose(a, "CRT filter · " + g.name, CrtFilter.MODES, firstLabel(null, CrtFilter.label(CrtFilter.mode(a))), CrtFilter.ownMode(a, g.titleId), CrtFilter.mode(a, g.titleId),
                v -> CrtFilter.mode(a, g.titleId, v), done);
+    }
+
+    private static void fxaa(MainActivity a, Game g, Runnable done) {   // FXAA present anti-aliasing (FxaaFilter, DM_VK_PRESENT_FXAA); live via ctl.txt
+        String[] opts = I18n.isId() ? new String[]{"Mati", "Kecil (halus ringan)", "Sedang (seimbang)", "Besar (halus kuat)"} : FxaaFilter.MODES;
+        String title = (I18n.isId() ? "Anti-aliasing FXAA · " : "FXAA anti-aliasing · ") + g.name;
+        choose(a, title, opts, firstLabel(null, FxaaFilter.label(FxaaFilter.mode(a))), FxaaFilter.ownMode(a, g.titleId), FxaaFilter.mode(a, g.titleId),
+               v -> FxaaFilter.mode(a, g.titleId, v), done);
     }
 
     private static void dlssMode(MainActivity a, Game g, Runnable done) {   // the DLSS stand-in's mode (GameUpscaler.dlssMode, DM_VK_DLSS); the in-game panel changes it live
