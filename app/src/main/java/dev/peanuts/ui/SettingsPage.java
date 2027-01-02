@@ -720,6 +720,8 @@ public final class SettingsPage {
         for (View e : entries) style(e, e.getTag() instanceof Entry && key.equals(((Entry) e.getTag()).key));
         if (changed && pane.getParent() instanceof ScrollView) ((ScrollView) pane.getParent()).scrollTo(0, 0);
         if (animate) Motion.enterPage(page, 1);
+        I18n.init(owner != null ? owner : page.getContext());
+        I18nHelp.translateTree(page);
         if (changed) explainSection(key);
         dev.peanuts.ctl.Ctl.screen();
     }
