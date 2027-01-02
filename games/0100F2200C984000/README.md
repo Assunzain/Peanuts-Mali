@@ -61,10 +61,11 @@ Tested on RedMagic 11 Pro with PR #723 (`bbe108ab2c1c9d5fbd1e87171a852ee9abe8185
 - **Recommended driver:** `PanVK_faux123_universal_v2.1.0-beta-19` (clean rendering, `~400-500 MiB` image memory, `23.9-25.5` active median FPS, `31.4-33.0` peak FPS, `GPU busy p50 ~31.7-32.6 ms`).
 - **Automatic defaults enabled in `game.tsv`:**
   - `baseline 2` (`DM_VK_IMG_DEAD=1`, prevents LMK/OOM growth from superseded GPU-written images).
-  - `pool_giveback async` (`DM_VK_GIVEBACK_ASYNC=1`, cuts in-fight pool give-back pauses from `2.7-5.1 s` to `26-104 ms`).
+  - `mem_fileback off` (`DM_MEM_FILEBACK=0`) and `pool_giveback sync` (`DM_VK_GIVEBACK_ASYNC=0`): verified on `peanuts-mali-1.0.3` with `PanVK_faux123_universal_v2.1.0-beta-19` (`8,264` frames, `6` `LoadMap` transitions, `0` crashes, cumulative give-back GPU wait dropped from `10,786 ms` to `537 ms`). Previously `pool_giveback async` + `DM_MEM_FILEBACK=1` hit a `SerializeExportsThread` `SIGSEGV` (`main+0x36fa44`) during `LoadMap: BGND_MainMenuBackground`.
   - `option.DM_VK_IMG_UPGRADE_HELD=on`, `pso_async=off`, `option.DM_NET_CLOCK=on`.
 - **Mali/PanVK engine default (`vka_dstate.c`):** `DM_VK_MALI_DRV_STAMP_GUARD` defaults to `1` on PanVK and Arm proprietary Mali drivers (raises `DM_VK_DRV_STAMP` reuse from `0%` to `100%` of rebinds and lowers push-descriptor time).
 - **Avoid on MK11:**
   - `DM_VK_DEFER_FREE=1` worsened pool-placement/fence stalls on 7.3 GiB RAM (`38.4 s` transition spike); leave it at `0`.
   - `DM_VK_MALI_BC_GPU=1` with `DM_VK_IMG_GPU_ONCE=0` pins GPU-decoded BC textures on `malisx2` (`5,834` images / `1,040 MiB`) and triggers Android OOM.
+  - `DM_VK_NDSR_SHARP=0.0` sets FSR 1 RCAS sharpness to **maximum** (in stops, `0.25` is AMD's default; `< 0` such as `-1` disables RCAS). It only applies to FSR 1 (`DM_VK_NDSR=2`), not SGSR 1 (`DM_VK_NDSR=4`).
 - **Known driver/game limits:** `malisx2 0.8.1` runs fast (`25.8` active median / `31.5` peak FPS at `0.75x`) but shows random colored pixel dashes on dark menus on Mali-G615 (see `bmdhacks/malisx2#121`). Brief jagged edges during fast motion or taunts are caused by MK11's dynamic resolution (`1024x576` / `864x488`) + TAA disocclusion.
