@@ -15,6 +15,12 @@
 #include "vka_present_fsr.h"
 #include "vka_present_crt.h"   // the CRT look
 #include "vka_present_sgsr.h"  // SGSR 1 as the present's scaling step
+#if __has_include("vka_present_fxaa.h")
+#include "vka_present_fxaa.h"  // FXAA present anti-aliasing pass (fxaa/fxaa_present.frag)
+#define VKA_HAVE_FXAA 1
+#else
+#define VKA_HAVE_FXAA 0
+#endif
 #if __has_include("game_profile.h")
 #include "game_profile.h"
 #endif
