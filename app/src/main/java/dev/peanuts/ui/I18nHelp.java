@@ -274,6 +274,22 @@ public final class I18nHelp {
 
         // Home chips & cover badges (2593205.jpg)
         NOTES.put("New", "Baru");
+
+        // LibrarySettings alternate toggle states (2593218.jpg)
+        NOTES.put("Pages for your games on the second screen",
+                "Halaman pendamping game di layar kedua");
+        NOTES.put("Off: imports into a .nup copy",
+                "Mati: mengimpor menjadi salinan .nup");
+        NOTES.put("Off. Tap to follow the system's touch feedback setting again.",
+                "Mati. Ketuk untuk mengikuti pengaturan getar sentuh sistem.");
+        NOTES.put("System: follows Android's animation setting. Tap for reduced motion (fades and progress only).",
+                "Sistem: mengikuti pengaturan animasi Android. Ketuk untuk mengurangi animasi.");
+        NOTES.put("On: soft sounds for each step, choice and Play. Silent when Android's touch sounds are off or the phone is on silent.",
+                "Nyala: suara klik lembut di aplikasi dan tombol Main. Diam jika suara sentuh HP mati atau mode senyap.");
+        NOTES.put("On: music or a video keeps playing beside the game.",
+                "Nyala: musik atau video tetap berputar bersamaan saat bermain game.");
+        NOTES.put("On: messages for testers and the in-game menu's tool words show. Tap to turn them off.",
+                "Nyala: pesan teknis tester dan istilah tool di menu in-game ditampilkan. Ketuk untuk mematikan.");
         NOTES.put("Your own Switch games, built specifically for your Mali device. Five short steps: file access, your keys, your firmware, your games and their updates.",
                 "Game Switch kamu sendiri, dibuat khusus untuk perangkat Mali kamu. Lima langkah singkat: akses file, keys, firmware, folder game, dan pembaruannya.");
         NOTES.put("Keys, firmware and folders stay on this device.",
