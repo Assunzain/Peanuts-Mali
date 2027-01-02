@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img alt="status" src="https://img.shields.io/badge/release-1.0.1-brightgreen">
+  <img alt="status" src="https://img.shields.io/badge/release-1.0.4-brightgreen">
   <img alt="license" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
   <img alt="platform" src="https://img.shields.io/badge/platform-Android%2013%2B-green">
 </p>
@@ -23,17 +23,23 @@
 > [!NOTE]
 > Peanuts Native is in development. The current release is on the [releases page](https://github.com/igawa6/peanuts-native/releases). It is not affiliated with Nintendo.
 
-## Peanuts Mali Changes (v1.0.1)
+## Peanuts Mali Changes (v1.0.4)
 
 This fork focuses on running Switch titles natively on **ARM Mali GPUs** (including stock proprietary Mali drivers without placed guest memory maps or hardware BCn support), porting selected fixes and optimizations from [`3decker-NX`](https://github.com/mamangadipra-droid/3decker-NX) and [`MaliPeanutGPT`](https://github.com/Elphari97/MaliPeanutGPT).
 
+### Graphics & Engine Optimizations
 - **App identity**: Renamed to **Peanuts Mali** with separate package ID `dev.peanuts.mali` so it installs side-by-side with upstream Peanuts Native without overwriting saves or shader caches.
 - **Shadow/staging buffer mode (`DM_VK_MALI_STAGING`, `DM_VK_MALI_HOST_CACHED`)**: Added copy-mode shadow buffers in `vka_mem.c`, `vka_dev.c`, and `vka.h` (including `vkFlushMappedMemoryRanges` / `vkInvalidateMappedMemoryRanges` device function hooks) so stock Arm Mali drivers without placed guest maps can execute draws and dispatches (`draws_on()` updated in `vka_draw.c`).
 - **GPU-write sync & interval cache (`DM_VK_MALI_INTERVAL_CACHE`)**: Added `vka_tex_gw_sync_done()` in `vka_tex_gw.c`, called from `vka_exec.c`, and a 1024-entry direct-mapped sync cache in `vka_mali_sync_ro()`. Defaulted `DM_VK_CLASSIC_RP=1` on `VK_DRIVER_ID_ARM_PROPRIETARY`.
 - **Staging sync coverage fixes**: Closed missing `DM_VK_MALI_STAGING` sync hooks in `vka_exec.c` (`copy_bt`, `buf_copy`, `buf_fill`, `buf_update`) and `vka_draw.c` (`tbuf_view`, `tbuf_ssbo_desc`, `vkCmdDrawIndirect`, `vkCmdDrawIndexedIndirect`, `vkCmdDispatchIndirect`), and scoped `ssbo_desc()` sync size to the declared range when smaller than the segment run.
-- **CPU BCn texture decode in `copy_bt` & `copy_t2t` blit fix**: Added `vka_bc_decode()` handling to `copy_bt()` in `vka_exec.c` when `V.bc_decode` is active (fixing corrupted BC1–BC7 textures uploaded via `CopyBufferToImage`), and updated `copy_t2t()` compression checks so decoded BCn textures (e.g., `BC3_SRGB` / `0x48`) can blit cleanly into `VK_FORMAT_R8G8B8A8_UNORM`.
-- **Additional Mali flags**: Ported `DM_VK_MALI_TRIM_CULL` and `DM_VK_MALI_ROBUST_ACCESS`, and registered all new Mali environment/advanced switches in `peanuts-docs/reference/env_switches.tsv` and `advanced_settings.tsv`.
-- **Verified on device**: DreadOut 2 (`010032B01C6F2000`, v0.7) on **Dimensity 7300 / Mali-G615 MC2** (stock driver `v1.r44p1`) renders cleanly matching PanVK output with **0 `[RED]`** and **0 Mali `GROUP_ERROR` faults** at **21 FPS** (`43.3 ms` GPU, vs. `13 FPS` / `72.4 ms` GPU on PanVK).
+- **BCn texture decoding (CPU & optional GPU)**: Added `vka_bc_decode()` handling to `copy_bt()` in `vka_exec.c` when `V.bc_decode` is active and updated `copy_t2t()` compression checks so decoded BCn textures (e.g., `BC3_SRGB` / `0x48`) blit cleanly into `VK_FORMAT_R8G8B8A8_UNORM`. Added optional GPU compute BCn decoder (`DM_VK_MALI_BC_GPU=1`, default `0`) using Granite shaders (`bcn_spv/`) with a `VkDescriptorPool` fallback for drivers without `VK_KHR_push_descriptor` (e.g., `v1.r44p1`).
+- **Stock Mali texture linger default**: Defaulted `DM_VK_TEX_LINGER=0` on stock Arm proprietary Mali drivers to prevent random/rotating texture corruption (still overridable via `DM_VK_TEX_LINGER=1`).
+- **Image memory, compute screen-image & texture fixes**: Added `DM_VK_IMG_UPGRADE_HELD` (keeps compute-shader writes to screen images), image memory fitting improvements (`vka_imgmem.c`), texture `willneed` / BC1 alpha handling (`vka_bc1alpha.h`), and ported `DM_VK_MALI_TRIM_CULL` and `DM_VK_MALI_ROBUST_ACCESS`.
+- **Mali-only GPU driver filtering & setup**: Filtered the in-app driver picker to Mali-compatible drivers and registered all Mali environment/advanced switches in `peanuts-docs/reference/env_switches.tsv` and `advanced_settings.tsv`.
+
+### Game-Specific Profiles & Verified Results
+- **DreadOut 2 (`010032B01C6F2000`, v0.7)**: Verified on **Dimensity 7300 / Mali-G615 MC2** (stock driver `v1.r44p1`) rendering cleanly matching PanVK output with **0 `[RED]`** and **0 Mali `GROUP_ERROR` faults** at **21 FPS** (`43.3 ms` GPU, vs. `13 FPS` / `72.4 ms` GPU on PanVK). `DM_VK_TEX_LINGER=0` resolves random/rotating texture corruption.
+- **Mortal Kombat 11 (`0100F2200C984000`, `1.0.26` / `v1703936`)**: Added game profile (`games/0100F2200C984000/game.tsv`, ported from `3decker-NX`) with `baseline 2`, `mem_fileback off`, `pool_giveback sync`, `DM_VK_IMG_UPGRADE_HELD=on`, `pso_async=off`, `DM_NET_CLOCK=on` (offline clock answer for "Updating Game Data..."), and an MK11-only minimum **1x** resolution scale guard (`ResScale.java`). Verified on **Dimensity 7300 / Mali-G615 MC2** (`PanVK v2.1.0-beta-19`): **0 FC** across **8,264 frames** and **6 `LoadMap` transitions** (median **26.0 FPS**, max **33.0 FPS**; cumulative give-back GPU wait reduced 20× from `10,786 ms` to **`537 ms`**).
 
 ## Contents
 
