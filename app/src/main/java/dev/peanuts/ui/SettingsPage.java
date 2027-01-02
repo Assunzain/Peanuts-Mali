@@ -188,14 +188,50 @@ public final class SettingsPage {
     }
 
     /** A tablet or an upright phone: the sections in the pane, where the section's page was */
+    static void resetAnimations(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        if (v.getLayerType() != View.LAYER_TYPE_NONE) v.setLayerType(View.LAYER_TYPE_NONE, null);
+        v.setTranslationY(0f);
+        v.setScaleX(1f);
+        v.setScaleY(1f);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) resetAnimations(g.getChildAt(i));
+        }
+    }
+
+    static void redrawAfterSwap(ViewGroup container) {
+        if (container == null) return;
+        container.requestLayout();
+        container.invalidate();
+        View p = container.getParent() instanceof View ? (View) container.getParent() : null;
+        while (p != null) {
+            p.invalidate();
+            if (p instanceof ScrollView) p.requestLayout();
+            p = p.getParent() instanceof View ? (View) p.getParent() : null;
+        }
+        View root = container.getRootView();
+        if (root != null) {
+            root.invalidate();
+            root.postInvalidate();
+            root.post(() -> {
+                if (root.isAttachedToWindow()) root.invalidate();
+            });
+        }
+    }
+
     private static void showHub(boolean animate) {
         if (hubPage == null || pane == null) return;
         atHub = true;
         direct = false;
         if (hubPage.getParent() != pane) {
+            resetAnimations(pane);
             pane.removeAllViews();
             if (hubPage.getParent() instanceof ViewGroup) ((ViewGroup) hubPage.getParent()).removeView(hubPage);
+            resetAnimations(hubPage);
             pane.addView(hubPage, PUi.fill());
+            redrawAfterSwap(pane);
         }
         if (pane.getParent() instanceof ScrollView) ((ScrollView) pane.getParent()).scrollTo(0, 0);
         for (Runnable g : glances) g.run();   // a phone's cards: what a section's page changed in place
@@ -713,9 +749,12 @@ public final class SettingsPage {
         current = key;
         atHub = false;
         if (page.getParent() != pane) {
+            resetAnimations(pane);
             pane.removeAllViews();
             if (page.getParent() instanceof ViewGroup) ((ViewGroup) page.getParent()).removeView(page);
+            resetAnimations(page);
             pane.addView(page, PUi.fill());
+            redrawAfterSwap(pane);
         }
         for (View e : entries) style(e, e.getTag() instanceof Entry && key.equals(((Entry) e.getTag()).key));
         if (changed && pane.getParent() instanceof ScrollView) ((ScrollView) pane.getParent()).scrollTo(0, 0);
