@@ -297,6 +297,48 @@ public final class I18nHelp {
         NOTES.put("Use a kit file…", "Gunakan file kit…");
         NOTES.put("Use a kit file...", "Gunakan file kit...");
         NOTES.put("A mod kit downloaded on another device", "Mod kit yang diunduh di perangkat lain");
+        // Build kits page (KitsPage.java — 2593286.jpg)
+        NOTES.put("Download", "Unduh");
+        NOTES.put("Downloading", "Mengunduh");
+        NOTES.put("All games", "Semua game");
+        NOTES.put("My games", "Game saya");
+        NOTES.put("Import a file", "Impor file");
+        NOTES.put(".pnk or older .zip", ".pnk atau .zip lama");
+        NOTES.put("Update all", "Perbarui semua");
+        NOTES.put("Nothing to do", "Tidak ada pembaruan");
+        NOTES.put("Needs internet", "Perlu internet");
+        NOTES.put("No internet", "Tidak ada internet");
+        NOTES.put("Not checked yet", "Belum diperiksa");
+        NOTES.put("Just now", "Baru saja");
+        NOTES.put("Looking at GitHub", "Memeriksa GitHub");
+        NOTES.put("Files", "File");
+        NOTES.put("Downloaded, not in use yet", "Sudah diunduh, belum dipakai");
+        NOTES.put("Not installed", "Belum dipasang");
+        NOTES.put("Not on this device yet", "Belum ada di perangkat ini");
+        NOTES.put("Use", "Pakai");
+        NOTES.put("Games you do not have yet", "Game yang belum kamu miliki");
+        NOTES.put("No game with that name", "Tidak ada game dengan nama itu");
+        NOTES.put("Try a part of it", "Coba kata kunci lain");
+        NOTES.put("Everything is up to date", "Semua sudah terbaru");
+        NOTES.put("The app looks again tomorrow", "Aplikasi akan memeriksa lagi besok");
+        NOTES.put("Nothing waits", "Tidak ada yang menunggu");
+        NOTES.put("Every kit here works with this app", "Semua kit di sini cocok dengan aplikasi ini");
+        NOTES.put("Nothing from a file", "Tidak ada kit dari file");
+        NOTES.put("Import a file puts it here", "Gunakan Impor file untuk menambahkannya");
+        NOTES.put("No games yet", "Belum ada game");
+        NOTES.put("Nothing to show yet", "Belum ada yang ditampilkan");
+        NOTES.put("Check now looks what is there", "Ketuk Cek sekarang untuk memeriksa");
+
+        // Download kits sheet (2593287.jpg)
+        NOTES.put("Download kits", "Unduh kits");
+        NOTES.put("New kits and updates, once a day", "Kit baru dan pembaruan, sekali sehari");
+        NOTES.put("Only when I build", "Hanya saat build");
+        NOTES.put("A game gets its kit when you build it", "Game mengunduh kit-nya saat proses build");
+        NOTES.put("Nothing is looked for or downloaded by itself", "Tidak mencari atau mengunduh otomatis");
+        NOTES.put("Kits for the next app too", "Kit untuk versi aplikasi berikutnya");
+        NOTES.put("They wait here and are used after its update", "Disimpan di sini dan dipakai setelah aplikasi diperbarui");
+        NOTES.put("Use mobile data", "Gunakan data seluler");
+        NOTES.put("Off, they load on Wi-Fi only", "Mati, hanya mengunduh lewat Wi-Fi");
         NOTES.put("Your own Switch games, built specifically for your Mali device. Five short steps: file access, your keys, your firmware, your games and their updates.",
                 "Game Switch kamu sendiri, dibuat khusus untuk perangkat Mali kamu. Lima langkah singkat: akses file, keys, firmware, folder game, dan pembaruannya.");
         NOTES.put("Keys, firmware and folders stay on this device.",
@@ -711,6 +753,24 @@ public final class I18nHelp {
         if (s.matches("Ready \\d+")) return "Siap " + s.substring(6);
         if (s.matches("Building \\d+")) return "Membangun " + s.substring(9);
         if (s.matches("Build needed \\d+")) return "Perlu build " + s.substring(13);
+        if (s.matches("\\d+ minute(s)? ago")) return s.replace(" minutes ago", " menit lalu").replace(" minute ago", " menit lalu");
+        if (s.matches("\\d+ hour(s)? ago")) return s.replace(" hours ago", " jam lalu").replace(" hour ago", " jam lalu");
+        if (s.matches("\\d+ day(s)? ago")) return s.replace(" days ago", " hari lalu").replace(" day ago", " hari lalu");
+        if (s.matches("All \\d+ games")) return "Semua " + s.substring(4).replace(" games", " game");
+        if (s.endsWith(" once, then only what is new")) {
+            return s.substring(0, s.length() - 28) + " sekali saja, lalu hanya pembaruan baru";
+        }
+        if (s.equals("only what is new")) return "Hanya pembaruan baru";
+        if (s.matches("Updates \\d+")) return "Pembaruan " + s.substring(8);
+        if (s.matches("Waiting \\d+")) return "Menunggu " + s.substring(8);
+        if (s.matches("Files \\d+")) return "File " + s.substring(6);
+        if (s.matches("From a file \\d+")) return "Dari file " + s.substring(12);
+        if (s.startsWith("Tested on ") && s.contains(", version ")) {
+            return "Diuji di " + s.substring(10).replace(", version ", ", versi ");
+        }
+        if (s.startsWith("Untested, version ")) {
+            return "Belum diuji, versi " + s.substring(18);
+        }
         if (s.startsWith("Download mod kits") && s.contains("nothing is downloaded")) {
             return "Unduh mod kits  |  Dari rilis Peanuts Mali di GitHub. Mati, tidak ada yang diunduh";
         }
