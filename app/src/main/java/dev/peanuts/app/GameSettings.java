@@ -445,7 +445,7 @@ final class GameSettings {
             show.run();
         }
         if (reset != null) Ui.add(content, reset, 20, Ui.wrap());
-        dev.peanuts.ui.I18nHelp.translateTree(content);
+        if (!GamePagePort.harvesting()) dev.peanuts.ui.I18nHelp.translateTree(content);
     }
 
     /** A wide window: a rail of the sections at the left, the one picked at the right (its label, its card, its line), like a settings app */

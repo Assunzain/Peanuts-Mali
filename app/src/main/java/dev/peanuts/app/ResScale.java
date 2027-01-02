@@ -56,7 +56,7 @@ final class ResScale {
         String id = g.titleId;
         int minIdx = MK11_ID.equals(id) ? index(ONE) : 0;
         int count = NAMES.length - minIdx;
-        Ui.Setting s = new Ui.Setting(a, "🔍", dev.peanuts.ui.I18n.s("Resolution scale"), v -> {
+        Ui.Setting s = new Ui.Setting(a, "🔍", "Resolution scale", v -> {
             String[] labels = new String[count + 1];
             labels[0] = dev.peanuts.ui.I18n.s("Default") + " (" + dev.peanuts.ui.I18n.s("Settings") + ": " + SHORT[index(clamp(id, global(a)))] + ")";
             System.arraycopy(NAMES, minIdx, labels, 1, count);
