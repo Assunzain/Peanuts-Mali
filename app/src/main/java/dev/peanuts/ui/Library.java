@@ -380,7 +380,10 @@ public final class Library {
             findCaption.setEllipsize(TextUtils.TruncateAt.END);
             viewIcon = (ImageView) ((ViewGroup) view).getChildAt(0);
             press(view).setOnLongClickListener(v -> { chooseView(a, () -> act(a, Library::glide)); return true; });   // all five at once
-            for (View t : new View[] {find, sort, view, buildAll}) press(t).setOnKeyListener(keys(a));
+            for (View t : new View[] {find, sort, view, buildAll}) {
+                press(t).setOnKeyListener(keys(a));
+                I18nHelp.translateTree(t);
+            }
         }
 
         /** The library's keys on a button: the D-pad's tick and edge, L and R for the tabs, ZL and ZR (shoulders) */
@@ -402,7 +405,8 @@ public final class Library {
         void show(Activity a, String findText, int homeView, boolean[] on) {
             View[] all = {find, sort, view, buildAll};
             for (int i = 0; i < all.length; i++) all[i].setVisibility(on[i] ? View.VISIBLE : View.GONE);
-            findCaption.setText(findText.isEmpty() ? "Find" : findText);
+            findCaption.setText(findText.isEmpty() ? I18nHelp.note("Find") : findText);
+            for (View t : new View[] {sort, view, buildAll}) I18nHelp.translateTree(t);
             if (!dock) findCaption.setVisibility(findText.isEmpty() ? View.GONE : View.VISIBLE);   // the bar: Find's words beside its icon while it filters
             press(find).setContentDescription(findText.isEmpty() ? "Find a game" : "Find: " + findText);
             Drawable d = CoverMarks.icon(a, HomeViews.ICONS[homeView], PUi.col(a, R.color.pn_text));
@@ -1702,6 +1706,7 @@ public final class Library {
                 }
             });
         }
+        I18nHelp.translateTree(box);
         if (enter) Motion.enterRows(box, firstRow);
     }
 
