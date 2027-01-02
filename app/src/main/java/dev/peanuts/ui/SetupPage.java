@@ -135,7 +135,7 @@ final class SetupPage {
 
     private static void languageGate(Activity a, LinearLayout page, boolean wide) {
         if (wide) page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 1));
-        TextView over = PUi.caps(a, "LANGUAGE / BAHASA");
+        TextView over = PUi.small(a, "LANGUAGE / BAHASA");
         PUi.add(page, over, wide ? 0 : 14);
         TextView q = PUi.text(a, "Choose your language", 28, R.color.pn_text, 800);
         q.setAccessibilityHeading(true);
@@ -156,7 +156,7 @@ final class SetupPage {
             card.addView(row.view);
         }
         page.addView(new View(a), new LinearLayout.LayoutParams(1, 0, 2));
-        Button go = primary = main(a, "Continue / Lanjutkan", null, v -> {
+        View go = primary = main(a, "Continue / Lanjutkan", null, v -> {
             markLangPicked(a);
             shown = null;
             Library.changed(a);
