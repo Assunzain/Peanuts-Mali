@@ -298,7 +298,7 @@ public final class LibrarySettings {
                 : "Off. Tap for soft sounds on each step, choice and Play, here and in the in-game menus.");
         if (smoothRow != null) {
             boolean on = dev.peanuts.smooth.Smooth.on(a);
-            smoothRow.value(dev.peanuts.smooth.SmoothItems.rowLine(on, dev.peanuts.smooth.Smooth.picked(a)));
+            smoothRow.value(I18nHelp.note(dev.peanuts.smooth.SmoothItems.rowLine(on, dev.peanuts.smooth.Smooth.picked(a))).toString());
             if (smoothBox != null) smoothBox.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);   // the page grows under the switch while it is on
         }
         if (mixAudioRow != null) mixAudioRow.value(PeanutsPrefs.mixAudio(a)
