@@ -316,6 +316,9 @@ public final class I18nHelp {
         NOTES.put("Not installed", "Belum dipasang");
         NOTES.put("Not on this device yet", "Belum ada di perangkat ini");
         NOTES.put("Use", "Pakai");
+        NOTES.put("Get", "Ambil");
+        NOTES.put("What builds your games. New ones are not looked for",
+                "Alat build game. Pembaruan tidak dicari otomatis");
         NOTES.put("Games you do not have yet", "Game yang belum kamu miliki");
         NOTES.put("No game with that name", "Tidak ada game dengan nama itu");
         NOTES.put("Try a part of it", "Coba kata kunci lain");
@@ -767,6 +770,12 @@ public final class I18nHelp {
         if (s.matches("From a file \\d+")) return "Dari file " + s.substring(12);
         if (s.startsWith("Tested on ") && s.contains(", version ")) {
             return "Diuji di " + s.substring(10).replace(", version ", ", versi ");
+        }
+        if (s.startsWith("Not on this device yet, ")) {
+            return "Belum ada di perangkat ini, " + s.substring(24);
+        }
+        if (s.startsWith("Experimental on ")) {
+            return "Eksperimental di " + s.substring(16).replace(", version ", ", versi ");
         }
         if (s.startsWith("Untested, version ")) {
             return "Belum diuji, versi " + s.substring(18);
