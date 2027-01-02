@@ -43,6 +43,8 @@ pool_giveback	sync
 option	DM_VK_IMG_UPGRADE_HELD	Screen image fix	For a flickering picture: keeps what the game draws into its screen images from a compute shader. On by default for this game. Restart the game to apply.	restart
 recommend	any	option.DM_VK_IMG_UPGRADE_HELD=on
 recommend	any	pso_async=off
+# Bilinear avoids SGSR 1 over-sharpening aliasing on MK11 Switch dynamic-res 720p targets.
+recommend	any	upscaler=bilinear
 
 # ---- Clock ----
 option	DM_NET_CLOCK	Clock answer without internet	For a game that stays on "Updating Game Data...": the game gets the phone's time when it asks for the internet clock. On by default for this game. Restart the game to apply.	restart
